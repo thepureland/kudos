@@ -5,7 +5,7 @@
 ## 安全模型
 
 - 验证码为 6–8 位数字，只保存绑定 `transactionId + tenantId + email` 的 HMAC-SHA-256 摘要，不保存明文；HMAC 密钥必须至少 32 UTF-8 bytes。
-- Redis 存储使用 Lua 原子签发、校验和消费；验证码只能成功一次，过期或达到最大尝试次数后失效。没有 Redis bean 时回落到单进程内存实现。
+- Redis 存储使用 Lua 原子签发、校验和消费；验证码只能成功一次，过期或达到最大尝试次数后失效。没有 Redis bean 时回落到单进程内存实现；内存实现回收未完成的过期 challenge，最多保留 10,000 个活动 challenge，容量耗尽时拒绝签发。
 - 请求频率和失败窗口复用 `IAuthenticationAttemptLimiter` 的 `EMAIL_OTP` 因子。
 - 邮箱仅在验证码成功后写入 `user_contact_way`，状态为已验证；账号创建和 `user_account_third` 身份绑定复用 `IExternalAccountProvisioningService` 的同一事务。
 - 生产投递实现不得记录验证码；若产品需要本地日志投递，必须由应用在明确的本地 profile 下提供，不能成为生产默认。

@@ -12,6 +12,7 @@ import io.kudos.ms.user.common.account.vo.UserAccountCacheEntry
 import io.kudos.ms.user.common.passport.vo.response.PassportLoginResult
 import io.kudos.ms.user.common.passport.vo.response.UserInfoModel
 import io.kudos.ms.user.core.account.dao.UserAccountDao
+import io.kudos.ms.user.core.account.model.po.UserAccount
 import io.kudos.ms.user.core.account.service.iservice.IUserAccountService
 import io.kudos.ms.user.core.account.security.IAccountCredentialStore
 import io.kudos.ms.user.core.account.security.PasswordPolicyContext
@@ -241,7 +242,10 @@ open class PassportService(
         )
 
         // All verifications pass: reset the error count + record last login info.
-        authenticationAttemptLimiter.clearFailures(attemptContext)
+        authenticationAttemptLimiter.clearFailures(
+            attemptContext,
+            AuthenticationAttemptFactorEnum.entries.toSet() - AuthenticationAttemptFactorEnum.SECURITY_PASSWORD,
+        )
         userAccountService.resetLoginErrorTimes(user.id)
         val now = LocalDateTime.now()
         req.loginIp?.let { userAccountService.updateLastLoginInfo(user.id, it, now) }
@@ -421,22 +425,30 @@ open class PassportService(
     override fun verifyPassword(req: VerifyPasswordRequest): Boolean {
         // Query the DAO directly: get the latest loginPassword hash (does not go through cache to avoid lagging behind changePassword write).
         val account = userAccountDao.get(req.userId) ?: return false
-        return loginPasswordMatches(
-            account.id, account.tenantId, account.username, req.plainPassword, account.loginPassword,
-        )
+        return verifyCredential(req.userId, account, AuthenticationAttemptFactorEnum.PASSWORD) {
+            loginPasswordMatches(
+                account.id, account.tenantId, account.username, req.plainPassword, account.loginPassword,
+            )
+        } == CredentialVerification.VERIFIED
     }
 
     @Transactional(readOnly = true)
     override fun verifySecurityPassword(req: VerifyPasswordRequest): Boolean {
-        val storedHash = userAccountDao.get(req.userId)?.securityPassword ?: return false
-        return PasswordEncodingKit.matches(passwordEncoder, req.plainPassword, storedHash)
+        val account = userAccountDao.get(req.userId) ?: return false
+        return verifyCredential(req.userId, account, AuthenticationAttemptFactorEnum.SECURITY_PASSWORD) {
+            PasswordEncodingKit.matches(passwordEncoder, req.plainPassword, account.securityPassword)
+        } == CredentialVerification.VERIFIED
     }
 
     override fun changePassword(req: ChangePasswordRequest): ChangePasswordResultEnum {
         val po = userAccountDao.get(req.userId)
             ?: return ChangePasswordResultEnum.USER_NOT_FOUND
-        if (!loginPasswordMatches(po.id, po.tenantId, po.username, req.oldPlainPassword, po.loginPassword)) {
-            return ChangePasswordResultEnum.OLD_PASSWORD_WRONG
+        when (verifyCredential(req.userId, po, AuthenticationAttemptFactorEnum.PASSWORD) {
+            loginPasswordMatches(po.id, po.tenantId, po.username, req.oldPlainPassword, po.loginPassword)
+        }) {
+            CredentialVerification.RATE_LIMITED -> return ChangePasswordResultEnum.RATE_LIMITED
+            CredentialVerification.REJECTED -> return ChangePasswordResultEnum.OLD_PASSWORD_WRONG
+            CredentialVerification.VERIFIED -> Unit
         }
         if (loginPasswordMatches(po.id, po.tenantId, po.username, req.newPlainPassword, po.loginPassword)) {
             return ChangePasswordResultEnum.PASSWORD_REUSED
@@ -458,8 +470,12 @@ open class PassportService(
     override fun changeSecurityPassword(req: ChangePasswordRequest): ChangePasswordResultEnum {
         val po = userAccountDao.get(req.userId)
             ?: return ChangePasswordResultEnum.USER_NOT_FOUND
-        if (!PasswordEncodingKit.matches(passwordEncoder, req.oldPlainPassword, po.securityPassword)) {
-            return ChangePasswordResultEnum.OLD_PASSWORD_WRONG
+        when (verifyCredential(req.userId, po, AuthenticationAttemptFactorEnum.SECURITY_PASSWORD) {
+            PasswordEncodingKit.matches(passwordEncoder, req.oldPlainPassword, po.securityPassword)
+        }) {
+            CredentialVerification.RATE_LIMITED -> return ChangePasswordResultEnum.RATE_LIMITED
+            CredentialVerification.REJECTED -> return ChangePasswordResultEnum.OLD_PASSWORD_WRONG
+            CredentialVerification.VERIFIED -> Unit
         }
         if (PasswordEncodingKit.matches(passwordEncoder, req.newPlainPassword, po.securityPassword)) {
             return ChangePasswordResultEnum.PASSWORD_REUSED
@@ -476,6 +492,31 @@ open class PassportService(
             ChangePasswordResultEnum.PASSWORD_POLICY_VIOLATION
         }
     }
+
+    /** Verification and change routes share each credential's failure window across sessions and tenants. */
+    private fun verifyCredential(
+        userId: String,
+        account: UserAccount,
+        factor: AuthenticationAttemptFactorEnum,
+        matches: () -> Boolean,
+    ): CredentialVerification {
+        val context = AuthenticationAttemptContext(
+            account.organizationId ?: account.tenantId.orEmpty(),
+            account.username.orEmpty().ifBlank { userId },
+            null,
+        )
+        if (!authenticationAttemptLimiter.consumeRequest(context).allowed ||
+            !authenticationAttemptLimiter.checkFailureLimit(context, factor).allowed
+        ) return CredentialVerification.RATE_LIMITED
+        if (!matches()) {
+            authenticationAttemptLimiter.recordFailure(context, factor)
+            return CredentialVerification.REJECTED
+        }
+        authenticationAttemptLimiter.clearFailures(context, setOf(factor))
+        return CredentialVerification.VERIFIED
+    }
+
+    private enum class CredentialVerification { VERIFIED, REJECTED, RATE_LIMITED }
 
     companion object {
 

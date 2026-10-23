@@ -19,6 +19,9 @@ enum class ChangePasswordResultEnum {
     /** Old password is incorrect */
     OLD_PASSWORD_WRONG,
 
+    /** Too many credential attempts; retry after the configured limit window. */
+    RATE_LIMITED,
+
     /** New password does not satisfy the configured password policy */
     PASSWORD_POLICY_VIOLATION,
 

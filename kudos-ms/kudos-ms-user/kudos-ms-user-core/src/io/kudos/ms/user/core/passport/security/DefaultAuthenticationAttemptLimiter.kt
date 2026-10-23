@@ -73,6 +73,13 @@ open class DefaultAuthenticationAttemptLimiter(
             properties.passwordFailureWindowSeconds,
         )
 
+        AuthenticationAttemptFactorEnum.SECURITY_PASSWORD -> enabledBucket(
+            "failure-security-password",
+            principal(context),
+            properties.securityPasswordFailureMaxAttempts,
+            properties.securityPasswordFailureWindowSeconds,
+        )
+
         AuthenticationAttemptFactorEnum.TOTP -> enabledBucket(
             "failure-totp",
             principal(context),
@@ -138,6 +145,8 @@ open class DefaultAuthenticationAttemptLimiter(
 
     private fun reason(factor: AuthenticationAttemptFactorEnum) = when (factor) {
         AuthenticationAttemptFactorEnum.PASSWORD -> AuthenticationAttemptDecisionReasonEnum.PASSWORD_FAILURE_LIMIT
+        AuthenticationAttemptFactorEnum.SECURITY_PASSWORD ->
+            AuthenticationAttemptDecisionReasonEnum.SECURITY_PASSWORD_FAILURE_LIMIT
         AuthenticationAttemptFactorEnum.TOTP -> AuthenticationAttemptDecisionReasonEnum.TOTP_FAILURE_LIMIT
         AuthenticationAttemptFactorEnum.RECOVERY_CODE ->
             AuthenticationAttemptDecisionReasonEnum.RECOVERY_CODE_FAILURE_LIMIT

@@ -32,4 +32,13 @@ internal class ProviderEndpointValidatorTest {
             ProviderEndpointValidator.requireSafeHttps("https://192.168.1.10/auth", "authorization_uri")
         }
     }
+
+    @Test
+    fun rejectsUniqueLocalIpv6AndLocalhostAliases() {
+        listOf("[fc00::1]", "[fd12:3456:789a::1]", "localhost.", "login.localhost").forEach { host ->
+            assertFailsWith<IllegalArgumentException>(host) {
+                ProviderEndpointValidator.requireSafeHttps("https://$host/token", "token_uri")
+            }
+        }
+    }
 }

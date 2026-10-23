@@ -7,7 +7,6 @@ import io.kudos.ability.file.local.init.properties.LocalProperties
 import io.kudos.base.error.ServiceException
 import io.kudos.test.common.init.EnableKudosTest
 import jakarta.annotation.Resource
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.io.TempDir
 import org.springframework.core.io.InputStreamResource
 import java.io.ByteArrayInputStream
@@ -216,18 +215,13 @@ internal class LocalUploadServiceTest {
 
     @Test
     fun fileUpload_rejects_driveRelative_fileName_escaping_baseDir() {
-        // windows-only scenario: a drive-relative name like "Z:escape.txt" contains none of "..", "/", "\"
-        // yet resolves outside baseDir, hitting the final startsWith(baseDir) guard
-        assumeTrue(System.getProperty("os.name").lowercase().contains("win"))
-        val baseDrive = tempDir.toAbsolutePath().root.toString().first().uppercaseChar()
-        val otherDrive = if (baseDrive == 'Z') 'Y' else 'Z'
-
+        // Reject drive-relative paths on every OS so the same request stays safe across deployments.
         val uploadFileModel = UploadFileModel<InputStreamResource>()
         uploadFileModel.fileSuffix = "txt"
         uploadFileModel.bucketName = "test"
         uploadFileModel.tenantId = "0"
         uploadFileModel.category = "doc"
-        uploadFileModel.fileName = "$otherDrive:escape.txt"
+        uploadFileModel.fileName = "Z:escape.txt"
         uploadFileModel.inputStreamSource = InputStreamResource(ByteArrayInputStream("x".toByteArray()))
 
         val ex = assertFailsWith<ServiceException> {

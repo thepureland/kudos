@@ -28,13 +28,14 @@ interface IPassportService {
     fun logout(userId: String): Boolean
 
     /**
-     * Verifies the current user's login password (does not consume the error count, does not update the login time).
+     * Verifies the current user's login password with request and factor rate limits.
+     * Does not update the legacy login error count or login time.
      * Used for secondary identity confirmation before sensitive operations.
      */
     fun verifyPassword(req: VerifyPasswordRequest): Boolean
 
     /**
-     * Verifies the current user's security password (does not consume the error count).
+     * Verifies the current user's security password with an independent factor failure limit.
      */
     fun verifySecurityPassword(req: VerifyPasswordRequest): Boolean
 

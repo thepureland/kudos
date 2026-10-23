@@ -8,6 +8,8 @@ import org.aspectj.lang.ProceedingJoinPoint
 import org.aspectj.lang.annotation.Around
 import org.aspectj.lang.annotation.Aspect
 import org.aspectj.lang.reflect.MethodSignature
+import org.springframework.aop.support.AopUtils
+import org.springframework.core.annotation.AnnotatedElementUtils
 
 
 /**
@@ -34,9 +36,14 @@ open class RequiresPermissionAspect(
     @Around("@annotation(io.kudos.ability.security.enforcement.annotation.RequiresPermission) || " +
         "@within(io.kudos.ability.security.enforcement.annotation.RequiresPermission)")
     open fun enforce(joinPoint: ProceedingJoinPoint): Any? {
-        val method = (joinPoint.signature as MethodSignature).method
-        val required = method.getAnnotation(RequiresPermission::class.java)
-            ?: method.declaringClass.getAnnotation(RequiresPermission::class.java)
+        val signatureMethod = (joinPoint.signature as MethodSignature).method
+        val targetClass = joinPoint.target?.javaClass ?: signatureMethod.declaringClass
+        // JDK proxies expose the interface method in the join point. The permission declaration
+        // normally lives on the implementation; looking only at the signature silently skips it.
+        val method = AopUtils.getMostSpecificMethod(signatureMethod, targetClass)
+        val required = AnnotatedElementUtils.findMergedAnnotation(method, RequiresPermission::class.java)
+            ?: AnnotatedElementUtils.findMergedAnnotation(signatureMethod, RequiresPermission::class.java)
+            ?: AnnotatedElementUtils.findMergedAnnotation(targetClass, RequiresPermission::class.java)
             ?: return joinPoint.proceed()
 
         val code = required.value

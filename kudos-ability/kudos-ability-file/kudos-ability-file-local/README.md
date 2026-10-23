@@ -21,31 +21,21 @@ kudos:
 ### 路径穿越防御（重要）
 
 `file-common` 的 `IDeleteService.isValid` 只做粗粒度的字符串包含 `..` 检查，**不够**。
-本模块额外加一层：
+三个服务统一使用 `LocalFilePaths`：在规范化前拒绝 `..` / `.` 路径段、反斜杠和 Windows
+驱动器前缀，再检查最终路径位于 `base-path` 下，并拒绝根目录以下的所有符号链接（含悬空
+链接和最终文件）。这既阻止逃出根目录，也阻止通过 `..` 切换到其他 bucket / tenant。
 
-```kotlin
-val baseDir = File(base).toPath().toAbsolutePath().normalize()
-val resolved = File(rawPath).toPath().toAbsolutePath().normalize()
-if (!resolved.startsWith(baseDir)) {
-    // 路径解析后跳出 base-path → 拒绝
-}
-```
+下载拒绝时抛 `FILE_ACCESS_DENY`，上传拒绝时抛 `FILE_UPLOAD_FAIL`，删除拒绝时返回 `false`。
+下载、上传打开文件时还设置 `NOFOLLOW_LINKS`；图片压缩更改后缀时会重新校验真实输出路径。
 
-`LocalDeleteService` 在删除前做这层检查，命中穿越企图直接 `return false` + warn 日志，
-不真正落到 `file.delete()`。
-
-`LocalDownLoadService` 也做了同样的 `resolveSafePath` 检查；命中时抛
-`ServiceException(FileErrorCode.FILE_ACCESS_DENY)`。
-
-`LocalUploadService` 当前不做穿越检查——上传路径由框架内部 `dispatchFileDir` 生成
-（含 uuid / 日期），不来自用户输入；如果业务侧自定义 `fileName` 是用户可控字符串，
-需要在调用前做白名单。
+`base-path` 配置及其父目录必须可信，存储目录不得允许其他本地用户随意修改。路径校验与文件
+打开之间不是原子操作，不能防御具有本地目录写权限的攻击者并发替换父目录。
 
 ### 三个服务的职责
 
 | Bean | 职责 |
 |---|---|
-| `LocalUploadService` | 创建 bucket / fileDir 目录 + 走 `CompressionPipeline.compressAndOutputFile` 落盘 |
+| `LocalUploadService` | 创建 bucket / fileDir 目录 + 走 `CompressionPipeline.compress`，校验真实输出路径后落盘 |
 | `LocalDownLoadService` | `readFileToByte` 整文件读到内存（小文件） / `readFileToStream` 流式（大文件） |
 | `LocalDeleteService` | 双重穿越检查 + 拒绝删目录 + 文件不存在抛 `FILE_NO_EXISTS` |
 
@@ -79,6 +69,9 @@ if (!resolved.startsWith(baseDir)) {
   每个用例使用独立 `@TempDir` 作为 `basePath`
 - `LocalUploadServiceTest`（3 case）—— 分类 / 按日期目录写入、拒绝 `../` 形式的文件名穿越；
   每个用例使用独立 `@TempDir` 作为 `basePath`
+- `LocalDownLoadServiceTest` —— 正常下载、流式读取、不存在文件与路径穿越
+- `LocalFilePathSecurityTest` —— 父目录链接、最终文件链接、悬空链接、根目录内跨 bucket /
+  tenant 穿越，以及上传 / 下载 / 删除完整流程；无需 Spring 上下文
 
 依赖 kudos-test-common；不需要 Docker。
 
@@ -90,7 +83,7 @@ if (!resolved.startsWith(baseDir)) {
   `${user.home}/fserver/upload`
 - ❗ `pathPrefix()` 返回空串，业务侧无法直接通过 HTTP URL 访问上传后的文件——需要
   Web 层挂载静态资源 mapping。本模块不提供（与 file-minio 直接返回 URL 的设计不一致）
-- ✅ 已移除 `LocalUploadService.createBucket` 冗余调用；`createFileDir` 会一并创建 bucket 和中间目录
+- ✅ 上传使用 `Files.createDirectories` 一并创建 bucket 和中间目录，创建失败会立即抛错
 - ❗ 单文件大小没限制；上传超大文件可能耗尽 IO / 磁盘。生产侧应在网关 / 上传接口加上限
 - ❗ 文件落盘没有 sync/fsync 调用——`File.createNewFile` 后断电可能丢内容（kernel pagecache）。
   本地存储一致性要求不高的场景可以接受
@@ -112,17 +105,12 @@ testImplementation(project(":kudos-test:kudos-test-common"))
   bucketName/filePath 为 null 时会把字面量 `"null"` 拼进路径（`List<String?>` 的
   joinToString 对 null 渲染为 "null"），最终虽落到 `FILE_NO_EXISTS`，但校验与报错信息
   失真。建议入口处显式 `requireNotNull` 并给出明确参数名。
-- 上述两个类的 `normalize + startsWith(baseDir)` 穿越校验是重复实现（一个 return false、
-  一个抛 `FILE_ACCESS_DENY`），建议抽 internal 工具函数统一维护，避免日后只改一处。
-- `init/LocalUploadService.kt` 的 `createFileDir` 未检查 `mkdirs()` 返回值；并发创建/权限
-  不足时静默失败，错误延迟到写文件时才暴露。建议改用 `Files.createDirectories`（失败即抛）。
+- 三个服务现已统一使用 internal `LocalFilePaths`，上传目录创建使用 `Files.createDirectories`。
 
 ### 2. 测试缺口（安全关键）
 
-- **没有 `LocalDownLoadServiceTest`**——`resolveSafePath` 的路径穿越防护
-  （`FILE_ACCESS_DENY`）与正常下载（byte/stream 两条路）完全无测试覆盖。删除侧、上传侧
-  都有穿越用例，下载侧是三者中最常暴露给用户输入的，建议优先补：
-  正常读取 / `../` 穿越拒绝 / 文件不存在抛 `FILE_NO_EXISTS`。
+- 已有 `LocalDownLoadServiceTest` 和独立的 `LocalFilePathSecurityTest` 覆盖正常读取、
+  路径穿越及符号链接拒绝。
 
 ### 3. 可观测性
 

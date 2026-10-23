@@ -5,20 +5,17 @@ import io.kudos.ability.file.common.code.FileErrorCode
 import io.kudos.ability.file.common.entity.DownloadFileModel
 import io.kudos.ability.file.local.init.properties.LocalProperties
 import io.kudos.base.error.ServiceException
-import io.kudos.base.io.FileKit
 import org.springframework.beans.factory.annotation.Autowired
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileNotFoundException
 import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.NoSuchFileException
 
 /**
  * Local disk file download service. Reads files from `{basePath}/{bucket}/{filePath}`.
  *
- * Path traversal defense: all calls first go through [resolveSafePath], which performs `Path.normalize() +
- * startsWith(basePath)` validation - rejecting traversal attempts such as `../etc/passwd`. The
- * `IDeleteService.isValid` in the `common` layer only does a coarse-grained string `..` contains check,
- * which is not enough; an additional layer is added here.
+ * All calls use [LocalFilePaths] to reject traversal and symbolic links below the storage root.
  *
  * @author K
  * @author AI: Codex
@@ -30,18 +27,14 @@ class LocalDownLoadService : AbstractDownLoadService() {
     private lateinit var properties: LocalProperties
 
     override fun readFileToByte(downloadFileModel: DownloadFileModel<*>): ByteArray {
-        val file = resolveSafePath(downloadFileModel)
-        if (!file.exists()) {
-            throw ServiceException(FileErrorCode.FILE_NO_EXISTS)
-        }
-        return FileKit.readFileToByteArray(file)
+        return readFileToStream(downloadFileModel).use { it.readBytes() }
     }
 
     override fun readFileToStream(downloadFileModel: DownloadFileModel<*>): InputStream {
         val file = resolveSafePath(downloadFileModel)
         return try {
-            FileInputStream(file)
-        } catch (_: FileNotFoundException) {
+            Files.newInputStream(file.toPath(), NOFOLLOW_LINKS)
+        } catch (_: NoSuchFileException) {
             throw ServiceException(FileErrorCode.FILE_NO_EXISTS)
         }
     }
@@ -52,15 +45,14 @@ class LocalDownLoadService : AbstractDownLoadService() {
      * [FileErrorCode.FILE_ACCESS_DENY] when traversal is detected.
      */
     private fun resolveSafePath(model: DownloadFileModel<*>): File {
-        val base = requireNotNull(properties.basePath) { "kudos.ability.file.local.base-path is not set" }
-        val baseDir = File(base).toPath().toAbsolutePath().normalize()
-        val rawPath = listOf(base, model.bucketName, model.filePath)
-            .joinToString(File.separator)
-        val resolved = File(rawPath).toPath().toAbsolutePath().normalize()
-        if (!resolved.startsWith(baseDir)) {
+        val baseDir = LocalFilePaths.base(properties.basePath)
+        return try {
+            // Model.from() retains the bucket separator at the beginning of filePath.
+            LocalFilePaths.resolve(baseDir, model.bucketName.toString(), model.filePath.toString().removePrefix("/"))
+                .toFile()
+        } catch (_: SecurityException) {
             throw ServiceException(FileErrorCode.FILE_ACCESS_DENY)
         }
-        return resolved.toFile()
     }
 
 }

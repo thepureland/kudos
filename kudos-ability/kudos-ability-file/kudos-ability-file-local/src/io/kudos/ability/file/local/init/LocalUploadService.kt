@@ -7,10 +7,12 @@ import io.kudos.ability.file.common.entity.UploadFileModel
 import io.kudos.ability.file.local.init.properties.LocalProperties
 import io.kudos.base.error.ServiceException
 import io.kudos.base.lang.string.RandomStringKit
-import io.kudos.base.logger.LogFactory
 import org.springframework.beans.factory.annotation.Autowired
-import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption.CREATE
+import java.nio.file.StandardOpenOption.TRUNCATE_EXISTING
 
 
 /**
@@ -48,36 +50,29 @@ open class LocalUploadService : AbstractUploadService() {
      */
     override fun saveFile(model: UploadFileModel<*>, fileDir: String): String {
         val relativeDir = model.bucketName?.takeIf { it.isNotBlank() }
-            ?.let { "$it${File.separator}$fileDir" }
+            ?.let { "$it/$fileDir" }
             ?: fileDir
-        val baseDir = basePath().toAbsolutePath().normalize()
-        val targetDir = baseDir.resolve(relativeDir).normalize()
-        if (!targetDir.startsWith(baseDir)) {
-            throw ServiceException(
-                FileErrorCode.FILE_UPLOAD_FAIL,
-                IllegalArgumentException("invalid upload directory: $relativeDir")
-            )
-        }
-        createFileDir(targetDir.toString())
-        val fName = resolveFileName(model)
-        val targetFile = targetDir.resolve(fName).normalize()
-        if (!targetFile.startsWith(baseDir)) {
-            throw ServiceException(FileErrorCode.FILE_UPLOAD_FAIL, IllegalArgumentException("invalid fileName: $fName"))
-        }
+        val baseDir = LocalFilePaths.base(properties.basePath)
         try {
-            requireNotNull(model.inputStreamSource) { "inputStreamSource is null" }.getInputStream().use { inputStream ->
-                CompressionPipeline.compressAndOutputFile(inputStream, targetFile.toString(), model.compressionConfig)
+            val fName = resolveFileName(model)
+            val targetDir = LocalFilePaths.resolve(baseDir, relativeDir)
+            val targetFile = LocalFilePaths.resolve(baseDir, relativeDir, fName)
+            Files.createDirectories(targetDir)
+            LocalFilePaths.check(baseDir, targetFile)
+            val writtenPath = requireNotNull(model.inputStreamSource) { "inputStreamSource is null" }.getInputStream().use { inputStream ->
+                val result = CompressionPipeline.compress(inputStream, targetFile.toString(), model.compressionConfig)
+                // Compressors may change the suffix (e.g. .webp). Check the actual output too.
+                val output = LocalFilePaths.check(baseDir, Path.of(result.getOutputFilePath()))
+                Files.newOutputStream(output, CREATE, TRUNCATE_EXISTING, NOFOLLOW_LINKS).use { out ->
+                    result.outputStream?.writeTo(out) ?: inputStream.copyTo(out)
+                }
+                output
             }
+            return "/${baseDir.relativize(writtenPath).toString().replace('\\', '/')}"
         } catch (e: Exception) {
             throw ServiceException(FileErrorCode.FILE_UPLOAD_FAIL, e)
         }
-        // hide basePath
-        val filePath = "$relativeDir${File.separator}$fName".replace('\\', '/')
-        return "/$filePath"
     }
-
-    private fun basePath(): Path =
-        File(requireNotNull(properties.basePath) { "kudos.ability.file.local.base-path is not set" }).toPath()
 
     private fun resolveFileName(model: UploadFileModel<*>): String {
         val fileName = model.fileName?.takeUnless { it.isBlank() }
@@ -86,22 +81,6 @@ open class LocalUploadService : AbstractUploadService() {
             throw ServiceException(FileErrorCode.FILE_UPLOAD_FAIL, IllegalArgumentException("invalid fileName: $fileName"))
         }
         return fileName
-    }
-
-    /**
-     * Creates a directory (including intermediate paths; no-op if already exists).
-     *
-     * @param dirPath absolute path of the target directory
-     * @author K
-     * @author AI: Codex
-     * @since 1.0.0
-     */
-    private fun createFileDir(dirPath: String) {
-        val fileDir = File(dirPath)
-        if (!fileDir.exists()) {
-            log.debug("create file directory: {0}", dirPath)
-            fileDir.mkdirs()
-        }
     }
 
     /**
@@ -117,8 +96,5 @@ open class LocalUploadService : AbstractUploadService() {
         // local directory is not exposed externally
         return ""
     }
-
-    /** Logger. */
-    private val log = LogFactory.getLog(this::class)
 
 }

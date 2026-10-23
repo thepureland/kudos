@@ -13,6 +13,8 @@ open class AuthenticationAttemptLimitProperties {
     var principalWindowSeconds: Long = 60
     var passwordFailureMaxAttempts: Int = 5
     var passwordFailureWindowSeconds: Long = 900
+    var securityPasswordFailureMaxAttempts: Int = 5
+    var securityPasswordFailureWindowSeconds: Long = 900
     var totpFailureMaxAttempts: Int = 5
     var totpFailureWindowSeconds: Long = 300
     var recoveryCodeFailureMaxAttempts: Int = 5

@@ -1,14 +1,19 @@
 package io.kudos.base.image
 
-import io.kudos.base.io.PathKit
 import org.apache.batik.anim.dom.SAXSVGDocumentFactory
 import org.apache.batik.bridge.BridgeContext
+import org.apache.batik.bridge.EmbededExternalResourceSecurity
+import org.apache.batik.bridge.ExternalResourceSecurity
 import org.apache.batik.bridge.GVTBuilder
+import org.apache.batik.bridge.NoLoadScriptSecurity
+import org.apache.batik.bridge.ScriptSecurity
 import org.apache.batik.bridge.UserAgentAdapter
 import org.apache.batik.gvt.renderer.ConcreteImageRendererFactory
 import org.apache.batik.util.XMLResourceDescriptor
+import org.apache.batik.util.ParsedURL
 import org.w3c.dom.svg.SVGDocument
 import org.w3c.dom.svg.SVGElement
+import org.xml.sax.SAXException
 import java.awt.Color
 import java.awt.Dimension
 import java.awt.Graphics
@@ -273,7 +278,9 @@ object ImageKit {
     }
 
     /**
-     * Renders an SVG xml string to an image.
+     * Renders a self-contained SVG xml string to an image.
+     * External files, network resources, document types and scripts are not accepted.
+     * Inline fragments and embedded data images remain supported.
      *
      * @param xmlContent the SVG xml
      * @param width the image width
@@ -289,7 +296,7 @@ object ImageKit {
 
     /**
      * Internal implementation of SVG rendering, supporting fill-color replacement by id regex prior to rendering.
-     * Specifying a temporary URI is required for Batik to resolve SVG fragment references (e.g. `#linearGradient1`);
+     * Specifying a synthetic base URI is required for Batik to resolve SVG fragment references (e.g. `#linearGradient1`);
      * otherwise references with a URI fragment fail to resolve.
      *
      * @param xmlContent the SVG text
@@ -312,13 +319,17 @@ object ImageKit {
     ): BufferedImage {
         // the following is necessary so that batik knows how to resolve URI fragments
         // (#myLinearGradient). Otherwise the resolution fails and you cannot render.
-        val uri = "${PathKit.getTempDirectoryPath()}/temp.svg"
+        val uri = "https://kudos.invalid/inline.svg"
         // Let Batik auto-detect the SAX parser via JAXP instead of hard-coding the xerces class.
         // In Batik 1.14+ the xerces dependency was dropped; XMLResourceDescriptor.getXMLParserClassName()
         // returns the configured parser class (null by default), and SAXSVGDocumentFactory falls back to the
         // JDK's built-in JAXP parser when it is null. Hard-coding "org.apache.xerces.parsers.SAXParser" would
         // throw ClassNotFoundException because xerces is not on the classpath.
-        val df = SAXSVGDocumentFactory(XMLResourceDescriptor.getXMLParserClassName())
+        val df = object : SAXSVGDocumentFactory(XMLResourceDescriptor.getXMLParserClassName()) {
+            override fun startDTD(name: String?, publicId: String?, systemId: String?) {
+                throw SAXException("SVG document types are not accepted")
+            }
+        }
         val document = df.createSVGDocument(uri, StringReader(xmlContent))
         if (idRegex != null && replacementColor != null) {
             replaceFill(document, idRegex, replacementColor)
@@ -342,7 +353,14 @@ object ImageKit {
         val rendererFactory = ConcreteImageRendererFactory()
         val renderer = rendererFactory.createStaticImageRenderer()
         val builder = GVTBuilder()
-        val ctx = BridgeContext(UserAgentAdapter())
+        val userAgent = object : UserAgentAdapter() {
+            override fun getExternalResourceSecurity(resourceURL: ParsedURL?, docURL: ParsedURL?): ExternalResourceSecurity =
+                EmbededExternalResourceSecurity(resourceURL)
+
+            override fun getScriptSecurity(scriptType: String?, scriptURL: ParsedURL?, docURL: ParsedURL?): ScriptSecurity =
+                NoLoadScriptSecurity(scriptType)
+        }
+        val ctx = BridgeContext(userAgent)
         ctx.setDynamicState(BridgeContext.STATIC)
         val rootNode = builder.build(ctx, document)
         renderer.tree = rootNode

@@ -89,14 +89,14 @@ class PassportPublicController(
         )
     }
 
-    /** Verify the current user's login password (does not consume the error counter). Used for re-authentication before sensitive operations. */
+    /** Verify the current user's login password with rate limits before sensitive operations. */
     @PostMapping("/verifyPassword")
     fun verifyPassword(@RequestBody @Valid req: VerifyPasswordRequest): Boolean {
         if (!isCurrentUser(req.userId)) return false
         return passportService.verifyPassword(req)
     }
 
-    /** Verify the current user's security password (does not consume the error counter). */
+    /** Verify the current user's security password with its own failure window. */
     @PostMapping("/verifySecurityPassword")
     fun verifySecurityPassword(@RequestBody @Valid req: VerifyPasswordRequest): Boolean {
         if (!isCurrentUser(req.userId)) return false

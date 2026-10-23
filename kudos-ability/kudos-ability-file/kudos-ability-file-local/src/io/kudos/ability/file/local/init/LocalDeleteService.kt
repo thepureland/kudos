@@ -7,15 +7,13 @@ import io.kudos.ability.file.local.init.properties.LocalProperties
 import io.kudos.base.error.ServiceException
 import io.kudos.base.logger.LogFactory
 import org.springframework.beans.factory.annotation.Autowired
-import java.io.File
+import java.nio.file.Files
 
 /**
  * Local disk file deletion service.
  *
- * Double traversal protection: first goes through [IDeleteService.isValid] for the coarse string `..` contains
- * check, then performs strict `Path.normalize() + startsWith(basePath)` validation - the latter directly returns
- * false when traversal is detected, and never actually invokes `file.delete()`. Refuses to delete directories
- * (only file-level deletion is supported).
+ * Uses [LocalFilePaths] to reject traversal and symbolic links below the storage root.
+ * Refuses to delete directories (only file-level deletion is supported).
  *
  * @author K
  * @author AI: Codex
@@ -31,12 +29,12 @@ class LocalDeleteService : IDeleteService {
             return false
         }
 
-        val base = requireNotNull(properties.basePath) { "kudos.ability.file.local.base-path is not set" }
-        val baseDir = File(base).toPath().toAbsolutePath().normalize()
-        val rawPath = listOf(base, model.bucketName, model.filePath).joinToString(File.separator)
-        val resolved = File(rawPath).toPath().toAbsolutePath().normalize()
-        if (!resolved.startsWith(baseDir)) {
-            log.warn("delete refused: path traversal attempt path={0}", rawPath)
+        val baseDir = LocalFilePaths.base(properties.basePath)
+        val resolved = try {
+            if (properties.basePath!!.isBlank()) throw SecurityException("Blank storage root")
+            LocalFilePaths.resolve(baseDir, model.bucketName.toString(), model.filePath.toString().removePrefix("/"))
+        } catch (_: SecurityException) {
+            log.warn("delete refused: invalid local storage path")
             return false
         }
         val file = resolved.toFile()
@@ -49,7 +47,7 @@ class LocalDeleteService : IDeleteService {
             throw ServiceException(FileErrorCode.FILE_NO_EXISTS)
         }
         log.debug("file delete: {0}", resolved)
-        return file.delete()
+        return Files.deleteIfExists(resolved)
     }
 
     private val log = LogFactory.getLog(this::class)
