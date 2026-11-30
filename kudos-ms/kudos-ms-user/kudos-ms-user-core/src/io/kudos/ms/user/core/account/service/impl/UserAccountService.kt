@@ -56,6 +56,7 @@ import java.time.LocalDateTime
  *
  * @author K
  * @author AI: Cursor
+ * @author AI: Claude Code
  * @since 1.0.0
  */
 @Service
@@ -569,6 +570,9 @@ open class UserAccountService(
 
     @Transactional
     override fun resetAuthKey(id: String, accountName: String, issuer: String): AuthKeySetup? {
+        // Resetting someone else's authenticator hands the caller a working second factor for that
+        // account, so it is credential maintenance like a password reset.
+        accessibleAccount(id)?.let(::assertCanMaintainCredentials)
         val secret = GoogleAuthenticator.generateSecretKey()
             ?: run {
                 log.error("Failed to generate TOTP secret: userId=${id}")
@@ -644,7 +648,11 @@ open class UserAccountService(
 
     @Transactional(readOnly = true)
     override fun verifyAuthCode(id: String, code: Long): Boolean {
-        val key = accessibleAccount(id)?.authenticationKey ?: return false
+        val account = accessibleAccount(id) ?: return false
+        // Probing someone else's codes is credential maintenance as well. Without a principal this is
+        // the login path (federated second factor), which stays as it was.
+        if (tenantAccess.hasPrincipal()) assertCanMaintainCredentials(account)
+        val key = account.authenticationKey ?: return false
         return GoogleAuthenticator().checkCode(key, code, System.currentTimeMillis())
     }
 
@@ -816,7 +824,15 @@ open class UserAccountService(
 
     @Transactional
     override fun unfreezeAccount(id: String): Boolean {
-        if (tenantAccess.hasPrincipal()) accessibleAccount(id) ?: return false
+        val existing = accessibleAccount(id)
+        if (existing == null && tenantAccess.hasPrincipal()) return false
+        // Lifting a freeze undoes a membership suspension, so it needs the same standing as imposing it.
+        existing?.let(::assertCanEnd)
+        return clearFreeze(id)
+    }
+
+    /** Clears the freeze columns; expiry is not a rank decision, so the scheduled cleanup comes here directly. */
+    private fun clearFreeze(id: String): Boolean {
         // Clear all 6 columns. freezeTime is also cleared to avoid the misleading "was once frozen" residue.
         val success = dao.updateProperties(
             id, mapOf(
@@ -849,7 +865,7 @@ open class UserAccountService(
             is UserAccessScope.Organization -> criteria.addAnd(UserAccount::organizationId eq scope.organizationId)
         }
         val expired = dao.searchAs<UserAccount>(criteria)
-        val cleared = expired.count { unfreezeAccount(it.id) }
+        val cleared = expired.count { clearFreeze(it.id) }
         if (cleared > 0) log.info("auto-unfreeze: cleaned $cleared expired freeze records in total")
         return cleared
     }

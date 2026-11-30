@@ -48,6 +48,8 @@ import kotlin.test.assertTrue
 /**
  * Pure tests of the organization-mode paths of [UserAccountService]: organization-owned accounts,
  * member-policy checks on lifecycle and credential maintenance, and organization-aware lookup.
+ *
+ * @author AI: Claude Code
  */
 internal class UserAccountServiceOrganizationTest {
 
@@ -387,6 +389,81 @@ internal class UserAccountServiceOrganizationTest {
         signIn("operator", "tenant-a")
         assertTrue(build().resetPassword("legacy", password))
         verifyNoInteractions(policy)
+    }
+
+    @Test
+    fun resettingSomeoneElsesAuthKeyIsMemberManagement() {
+        whenCalled(dao.get("m2")).thenReturn(member("m2"))
+        whenCalled(dao.update(anyArg())).thenReturn(true)
+        signIn("m1", "tenant-a", organizationId = "org-1")
+        build().resetAuthKey("m2", "m2", "kudos")
+        verify(policy).assertCanManageMember("org-1", "m2")
+    }
+
+    @Test
+    fun refusedAuthKeyResetWritesNothingAndRevealsNoSecret() {
+        whenCalled(dao.get("m2")).thenReturn(member("m2"))
+        doThrow(IllegalArgumentException("NO")).`when`(policy).assertCanManageMember("org-1", "m2")
+        signIn("m1", "tenant-a", organizationId = "org-1")
+        assertFailsWith<IllegalArgumentException> { build().resetAuthKey("m2", "m2", "kudos") }
+        verify(dao, never()).update(anyArg())
+    }
+
+    @Test
+    fun verifyingSomeoneElsesAuthCodeIsMemberManagement() {
+        val target = member("m2").apply { authenticationKey = "JBSWY3DPEHPK3PXP" }
+        whenCalled(dao.get("m2")).thenReturn(target)
+        doThrow(IllegalArgumentException("NO")).`when`(policy).assertCanManageMember("org-1", "m2")
+        signIn("m1", "tenant-a", organizationId = "org-1")
+        assertFailsWith<IllegalArgumentException> { build().verifyAuthCode("m2", 123456) }
+    }
+
+    @Test
+    fun verifyingOwnAuthCodeIsNotMemberManagement() {
+        val own = member("m1").apply { authenticationKey = "JBSWY3DPEHPK3PXP" }
+        whenCalled(dao.get("m1")).thenReturn(own)
+        signIn("m1", "tenant-a", organizationId = "org-1")
+        build().verifyAuthCode("m1", 123456)
+        verifyNoInteractions(policy)
+    }
+
+    @Test
+    fun verifyingAnAuthCodeWithoutPrincipalStillWorksForTheLoginPath() {
+        // The federated second-factor check runs before any session exists and is not member management.
+        whenCalled(dao.get("m2")).thenReturn(member("m2").apply { authenticationKey = "JBSWY3DPEHPK3PXP" })
+        assertEquals(false, build().verifyAuthCode("m2", 0))
+        verifyNoInteractions(policy)
+    }
+
+    @Test
+    fun unfreezingAnOrganizationAccountEndsMembershipThroughThePolicy() {
+        whenCalled(dao.get("m2")).thenReturn(member("m2"))
+        whenCalled(dao.updateProperties(anyString(), anyMapArg())).thenReturn(true)
+        signIn("m1", "tenant-a", organizationId = "org-1")
+        assertTrue(build().unfreezeAccount("m2"))
+        verify(policy).assertCanEndMembership("org-1", "m2")
+    }
+
+    @Test
+    fun refusedUnfreezeKeepsTheAccountFrozen() {
+        whenCalled(dao.get("m2")).thenReturn(member("m2"))
+        doThrow(IllegalArgumentException("NO")).`when`(policy).assertCanEndMembership("org-1", "m2")
+        signIn("m1", "tenant-a", organizationId = "org-1")
+        assertFailsWith<IllegalArgumentException> { build().unfreezeAccount("m2") }
+        verify(dao, never()).updateProperties(anyString(), anyMapArg())
+    }
+
+    @Test
+    fun expiredFreezeCleanupNeverAsksThePolicyEvenWhenAnAdminTriggersIt() {
+        // Expiry is not a rank decision: one refused row must not abort the whole cleanup.
+        doThrow(IllegalArgumentException("NO")).`when`(policy).assertCanEndMembership(anyString(), anyString())
+        whenCalled(dao.search(ArgumentMatchers.any(Criteria::class.java), ArgumentMatchers.eq(UserAccount::class)))
+            .thenReturn(listOf(member("m2"), member("m3")))
+        whenCalled(dao.updateProperties(anyString(), anyMapArg())).thenReturn(true)
+        assertEquals(2, build().cleanExpiredFreezes())
+        signIn("m1", "tenant-a", organizationId = "org-1")
+        assertEquals(2, build().cleanExpiredFreezes())
+        verify(policy, never()).assertCanEndMembership(anyString(), anyString())
     }
 
     // ---- lookup ----

@@ -14,6 +14,7 @@ import java.time.LocalDateTime
  *
  * @author K
  * @author AI: Cursor
+ * @author AI: Claude Code
  * @since 1.0.0
  */
 interface IUserAccountService : IBaseCrudService<String, UserAccount> {
@@ -227,6 +228,8 @@ interface IUserAccountService : IBaseCrudService<String, UserAccount> {
      * @param accountName account display name shown in the OTP app (typically the username)
      * @param issuer issuer display name shown in the OTP app (typically the application name, e.g. "kudos")
      * @return [AuthKeySetup] containing secret + otpauthUrl; null when the user is missing or the DB write fails
+     * @throws IllegalArgumentException when the caller resets someone else's organization account without
+     *   the standing to manage that member (checked before any secret is generated)
      */
     fun resetAuthKey(id: String, accountName: String, issuer: String): AuthKeySetup?
 
@@ -251,6 +254,8 @@ interface IUserAccountService : IBaseCrudService<String, UserAccount> {
      * @param id user primary key
      * @param code the 6-digit number currently shown by the user's OTP app (leading zeros may be dropped, hence Long)
      * @return true on match; false on mismatch or when OTP is not enabled for the user
+     * @throws IllegalArgumentException when an authenticated caller probes someone else's organization account
+     *   without the standing to manage that member; calls without a principal (the login path) are not checked
      */
     fun verifyAuthCode(id: String, code: Long): Boolean
 
@@ -281,8 +286,12 @@ interface IUserAccountService : IBaseCrudService<String, UserAccount> {
     /**
      * Unfreeze an account: clear all 6 freeze_* columns.
      *
+     * Lifting a freeze on an organization account follows the same organization rules as imposing it
+     * (the caller must outrank the member, cannot lift their own, and so on).
+     *
      * @param id user primary key
      * @return whether the update succeeded
+     * @throws IllegalArgumentException when the organization member policy refuses
      */
     fun unfreezeAccount(id: String): Boolean
 
