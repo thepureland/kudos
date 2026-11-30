@@ -1,10 +1,10 @@
 package io.kudos.ms.auth.core.authentication.mfa.store
 
 import io.kudos.ability.data.memdb.redis.RedisTemplates
+import io.kudos.ability.data.memdb.redis.serializer.AllowListJdkSerializationRedisSerializer
 import io.kudos.ms.auth.core.authentication.mfa.TotpEnrollment
 import org.springframework.data.redis.connection.ReturnType
 import org.springframework.data.redis.core.RedisCallback
-import org.springframework.data.redis.serializer.JdkSerializationRedisSerializer
 
 /** Redis-backed pending TOTP enrollment store with atomic CAS and one-time consumption. */
 open class RedisTotpEnrollmentStore(
@@ -12,7 +12,8 @@ open class RedisTotpEnrollmentStore(
 ) : ITotpEnrollmentStore {
 
     private val template = redisTemplates.defaultRedisTemplate
-    private val serializer = JdkSerializationRedisSerializer()
+    // Only the stored value types may be read back; anything else planted in Redis is refused (H6).
+    private val serializer = AllowListJdkSerializationRedisSerializer()
 
     override fun create(enrollment: TotpEnrollment): Boolean =
         template.execute(RedisCallback<Long> { connection ->

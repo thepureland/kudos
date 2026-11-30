@@ -1,9 +1,9 @@
 package io.kudos.ms.auth.provider.oauth2.authorization
 
 import io.kudos.ability.data.memdb.redis.RedisTemplates
+import io.kudos.ability.data.memdb.redis.serializer.AllowListJdkSerializationRedisSerializer
 import org.springframework.data.redis.connection.ReturnType
 import org.springframework.data.redis.core.RedisCallback
-import org.springframework.data.redis.serializer.JdkSerializationRedisSerializer
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest
 import java.security.MessageDigest
 import java.time.Instant
@@ -13,7 +13,14 @@ open class RedisExternalAuthorizationRequestStore(
     redisTemplates: RedisTemplates,
 ) : IExternalAuthorizationRequestStore {
     private val template = redisTemplates.defaultRedisTemplate
-    private val serializer = JdkSerializationRedisSerializer()
+    // Only the stored value types may be read back; anything else planted in Redis is refused (H6).
+    private val serializer = AllowListJdkSerializationRedisSerializer(
+        listOf(
+            "org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest",
+            "org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationResponseType",
+            "org.springframework.security.oauth2.core.AuthorizationGrantType",
+        ),
+    )
 
     override fun create(
         authorizationRequest: OAuth2AuthorizationRequest,

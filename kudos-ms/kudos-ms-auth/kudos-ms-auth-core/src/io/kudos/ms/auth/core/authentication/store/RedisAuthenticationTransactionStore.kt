@@ -1,10 +1,10 @@
 package io.kudos.ms.auth.core.authentication.store
 
 import io.kudos.ability.data.memdb.redis.RedisTemplates
+import io.kudos.ability.data.memdb.redis.serializer.AllowListJdkSerializationRedisSerializer
 import io.kudos.ms.auth.common.authentication.vo.AuthenticationTransaction
 import org.springframework.data.redis.connection.ReturnType
 import org.springframework.data.redis.core.RedisCallback
-import org.springframework.data.redis.serializer.JdkSerializationRedisSerializer
 
 /**
  * Redis-backed authentication transaction store.
@@ -18,7 +18,8 @@ open class RedisAuthenticationTransactionStore(
 ) : IAuthenticationTransactionStore {
 
     private val template = redisTemplates.defaultRedisTemplate
-    private val serializer = JdkSerializationRedisSerializer()
+    // Only the stored value types may be read back; anything else planted in Redis is refused (H6).
+    private val serializer = AllowListJdkSerializationRedisSerializer()
 
     override fun create(transaction: AuthenticationTransaction): Boolean {
         val result = template.execute(RedisCallback<Long> { connection ->

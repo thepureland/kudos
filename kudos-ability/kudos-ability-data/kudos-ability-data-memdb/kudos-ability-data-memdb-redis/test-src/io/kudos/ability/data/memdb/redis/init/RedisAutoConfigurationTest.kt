@@ -2,12 +2,14 @@ package io.kudos.ability.data.memdb.redis.init
 
 import io.kudos.ability.data.memdb.redis.init.properties.RedisExtProperties
 import io.kudos.ability.data.memdb.redis.init.properties.RedisProperties
+import io.kudos.ability.data.memdb.redis.serializer.AllowListFastJsonRedisSerializer
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory
 import org.springframework.data.redis.serializer.JdkSerializationRedisSerializer
 import org.springframework.data.redis.serializer.StringRedisSerializer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
@@ -22,6 +24,7 @@ import kotlin.test.assertTrue
  * lazily, so no real Redis is needed.
  *
  * @author K
+ * @author AI: Claude Code
  * @since 1.0.0
  */
 internal class RedisAutoConfigurationTest {
@@ -67,10 +70,8 @@ internal class RedisAutoConfigurationTest {
 
             val cache = assertNotNull(templates.getRedisTemplate("cache"))
             assertSame(StringRedisSerializer.UTF_8, cache.hashKeySerializer)
-            assertEquals(
-                "GenericFastJsonRedisSerializer",
-                cache.valueSerializer!!.javaClass.simpleName
-            )
+            // fastjson, built as its allow-list variant (H6)
+            assertIs<AllowListFastJsonRedisSerializer>(cache.valueSerializer)
 
             // the per-instance connection factories are retained for lifecycle management and reuse
             assertSame(

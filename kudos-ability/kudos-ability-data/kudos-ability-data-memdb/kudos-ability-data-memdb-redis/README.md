@@ -5,12 +5,35 @@
 1. **多实例 RedisTemplate** —— 按 `kudos.ability.data.redis.redis-map.<name>` 配置任意多个 redis
    实例（默认 / cache / session 等），通过 `RedisTemplates` 容器按 name 索引
 2. **可配置序列化器** —— STRING / JDK / FASTJSON 三种字面值，或直接配置任意 `RedisSerializer`
-   实现类的全限定名，分别用于 key / hashKey / value / hashValue
+   实现类的全限定名，分别用于 key / hashKey / value / hashValue。JDK 与 FASTJSON 读回时只还原白名单内的类
+   （见下文「反序列化白名单」）
 3. **哨兵 / 集群 / 单机透明** —— 按 `sentinel.nodes` → `cluster.nodes` → 单机的优先级自动选择
    （与 Spring Boot 一致）
 4. **方法级限流** —— `@RateLimiter` 注解 + AOP + lua 脚本，按 DEFAULT / USER / IP 维度
 5. **Hash 全表 DAO** —— `IdEntitiesRedisHashDao` 提供 Hash 主存 + Set/ZSet 二级索引 + 分页 + 排序；
    `BoundIdEntitiesRedisHashDao` 是按实体绑定描述符的类型安全门面
+
+## 反序列化白名单
+
+JDK 序列化与 fastjson 的 `@type` 都让存进 Redis 的值自己决定读回时建什么类；能写 Redis 的人（无 ACL、SSRF、
+邻近服务被攻破）就能让所有节点建出任意类。因此 `jdk` / `fastjson` 两种序列化器一律构造为白名单版本：
+
+- `AllowListJdkSerializationRedisSerializer`：`JdkSerializationRedisSerializer` 的子类，加 `ObjectInputFilter`；
+  另限制深度、数组长度、引用数与流大小。写出格式不变。
+- `AllowListFastJsonRedisSerializer`：`GenericFastJsonRedisSerializer` 的子类，写出格式不变；读取时关闭
+  `SupportAutoType`，只有白名单内、且（`io.kudos.` 与额外配置之外）为具体 `Serializable` 值类型的 `@type`
+  才会被还原，其余（含嵌套）读成普通 `JSONObject`。
+- 默认白名单：`io.kudos.`、`java.lang.`、`java.util.`、`java.time.`、`java.math.`、`kotlin.`，以及
+  `org.springframework.cache.interceptor.SimpleKey`；`java.lang.invoke.`、`java.lang.reflect.`、
+  `java.util.logging.` 等会执行代码或碰文件、线程的类始终拒绝。
+- 按实例扩充：`kudos.ability.data.redis.redis-map.<name>.deserialization-allow-list`，以 `.` 结尾为包前缀，
+  否则为完整类名。
+- 只替换按 `jdk` / `fastjson` 字面值或这两个类的全限定名配置的序列化器；按全限定名配置的其他序列化器
+  （例如 fastjson spring6 版、Jackson 多态序列化器）不在保护范围内。
+
+**升级注意**：值里含白名单外类型（第三方 DTO、`org.*` 等）的实例，升级后 JDK 读取会抛
+`SerializationException`，fastjson 读回 `JSONObject` 导致调用端转型失败。升级前把这些包加进该实例的
+`deserialization-allow-list`。写出格式未变，新旧节点可以滚动升级。
 
 ## 设计要点
 
@@ -203,6 +226,8 @@ Spring 自带类混淆已改名）按指定 prefix 自动给所有 key 加 / 去
 | `RedisSerializerEnum` | 序列化器字典（STRING / JDK / FASTJSON；非枚举字面值按 FQCN 解析） |
 | `consts/CacheKey` | key 拼装工具（`:` / `,` 分隔；旧拼写常量已 @Deprecated 保留） |
 | `serializer/PrefixedStringRedisSerializer` | 自动前缀 String 序列化器 |
+| `serializer/AllowListJdkSerializationRedisSerializer` | 只读回白名单类的 JDK 序列化器 |
+| `serializer/AllowListFastJsonRedisSerializer` | 关闭 AutoType、只还原白名单 `@type` 的 fastjson 序列化器 |
 | `aop/RateLimiter` + `aop/LimitType` + `aop/RateLimiterAspect` | 限流注解 + 切面 |
 | `dao/IdEntitiesRedisHashDao` | Hash 主存 + Set/ZSet 二级索引 DAO |
 | `dao/BoundIdEntitiesRedisHashDao` | 按实体绑定 spec 的类型安全门面 |

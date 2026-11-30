@@ -1,10 +1,10 @@
 package io.kudos.ms.auth.core.authentication.session.store
 
 import io.kudos.ability.data.memdb.redis.RedisTemplates
+import io.kudos.ability.data.memdb.redis.serializer.AllowListJdkSerializationRedisSerializer
 import io.kudos.ms.auth.common.authentication.vo.AuthenticationSession
 import org.springframework.data.redis.connection.ReturnType
 import org.springframework.data.redis.core.RedisCallback
-import org.springframework.data.redis.serializer.JdkSerializationRedisSerializer
 import java.security.MessageDigest
 
 /** Redis-backed, multi-node authentication-session metadata store with atomic CAS updates. */
@@ -13,7 +13,8 @@ open class RedisAuthenticationSessionStore(
 ) : IAuthenticationSessionStore {
 
     private val template = redisTemplates.defaultRedisTemplate
-    private val serializer = JdkSerializationRedisSerializer()
+    // Only the stored value types may be read back; anything else planted in Redis is refused (H6).
+    private val serializer = AllowListJdkSerializationRedisSerializer()
 
     override fun create(session: AuthenticationSession): Boolean {
         val result = template.execute(RedisCallback<Long> { connection ->

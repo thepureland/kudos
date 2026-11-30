@@ -1,8 +1,12 @@
 package io.kudos.ability.data.memdb.redis.init.properties
 
+import com.alibaba.fastjson2.support.spring.data.redis.GenericFastJsonRedisSerializer
 import io.kudos.ability.data.memdb.redis.RedisSerializerEnum
+import io.kudos.ability.data.memdb.redis.serializer.AllowListFastJsonRedisSerializer
+import io.kudos.ability.data.memdb.redis.serializer.AllowListJdkSerializationRedisSerializer
 import org.springframework.beans.BeanUtils
 import org.springframework.boot.data.redis.autoconfigure.DataRedisProperties
+import org.springframework.data.redis.serializer.JdkSerializationRedisSerializer
 import org.springframework.data.redis.serializer.RedisSerializer
 import org.springframework.data.redis.serializer.StringRedisSerializer
 import java.time.Duration
@@ -17,8 +21,14 @@ import java.time.Duration
  * Serializer field values are either [RedisSerializerEnum.type] literals or the fully-qualified class name of a
  * `RedisSerializer` implementation with a public no-arg constructor; anything else throws at startup.
  *
+ * The JDK and fastjson serializers are built as their allow-list variants
+ * ([AllowListJdkSerializationRedisSerializer], [AllowListFastJsonRedisSerializer]): values read back may
+ * only be of the classes the deserialization allow-list admits, widened per instance by
+ * [deserializationAllowList].
+ *
  * @author K
  * @author AI: Codex
+ * @author AI: Claude Code
  * @since 1.0.0
  */
 class RedisExtProperties : DataRedisProperties() {
@@ -33,6 +43,13 @@ class RedisExtProperties : DataRedisProperties() {
 
     /** Hash value serializer type; defaults to [RedisSerializerEnum.JDK]. */
     var hashvalueSerializer: String? = RedisSerializerEnum.JDK.type
+
+    /**
+     * Extra classes this instance's values may be read back as, on top of the default allow-list
+     * (`io.kudos.`, `java.lang.`, `java.util.`, `java.time.`, `java.math.`, `kotlin.` and `org.springframework.cache.interceptor.SimpleKey`). An entry ending in `.` is a package prefix, any other entry one class name.
+     * Applies to the JDK and fastjson serializers; anything else in a stored value fails the read.
+     */
+    var deserializationAllowList: List<String> = emptyList()
 
     /** Maximum number of idle connections in the pool. */
     var maxIdle: Int = 8
@@ -96,6 +113,13 @@ class RedisExtProperties : DataRedisProperties() {
         val serializerClazz = RedisSerializerEnum.ofEnum(type)?.serializerClazz ?: resolveSerializerClass(type)
         if (serializerClazz == StringRedisSerializer::class.java) {
             return StringRedisSerializer.UTF_8
+        }
+        // Both readers would otherwise build whatever class a stored value names (H6, 2026-11-30 review).
+        if (serializerClazz == JdkSerializationRedisSerializer::class.java) {
+            return AllowListJdkSerializationRedisSerializer(deserializationAllowList)
+        }
+        if (serializerClazz == GenericFastJsonRedisSerializer::class.java) {
+            return AllowListFastJsonRedisSerializer(deserializationAllowList)
         }
         return BeanUtils.instantiateClass(serializerClazz)
     }

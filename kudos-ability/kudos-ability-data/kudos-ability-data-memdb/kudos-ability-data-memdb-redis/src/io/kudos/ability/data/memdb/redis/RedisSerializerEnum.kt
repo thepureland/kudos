@@ -16,12 +16,17 @@ import org.springframework.data.redis.serializer.StringRedisSerializer
  *  - [JDK] — Native Java `Serializable`; compact binary but strongly coupled across service versions
  *  - [FASTJSON] — Fastjson2 JSON serialization; highly readable and cross-language friendly
  *
+ * [JDK] and [FASTJSON] name the serializer families; [RedisExtProperties.getSerializerByType] builds
+ * them as their allow-list variants, which only read back the classes `RedisDeserializationAllowList`
+ * admits.
+ *
  * To add a new serializer, either add an enum value here, or simply configure the fully-qualified
  * class name of any `RedisSerializer` implementation with a public no-arg constructor —
  * `getSerializerByType` falls back to `Class.forName` for non-enum literals.
  *
  * @author K
  * @author AI: Codex
+ * @author AI: Claude Code
  * @since 1.0.0
  */
 enum class RedisSerializerEnum(

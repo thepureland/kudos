@@ -1,9 +1,9 @@
 package io.kudos.ms.auth.provider.webauthn.ceremony
 
 import io.kudos.ability.data.memdb.redis.RedisTemplates
+import io.kudos.ability.data.memdb.redis.serializer.AllowListJdkSerializationRedisSerializer
 import org.springframework.data.redis.connection.ReturnType
 import org.springframework.data.redis.core.RedisCallback
-import org.springframework.data.redis.serializer.JdkSerializationRedisSerializer
 import java.time.Clock
 
 /** Multi-node challenge state with Redis-atomic creation and one-time consumption. */
@@ -12,7 +12,8 @@ open class RedisWebAuthnCeremonyStore(
     private val clock: Clock = Clock.systemUTC(),
 ) : IWebAuthnCeremonyStore {
     private val template = redisTemplates.defaultRedisTemplate
-    private val serializer = JdkSerializationRedisSerializer()
+    // Only the stored value types may be read back; anything else planted in Redis is refused (H6).
+    private val serializer = AllowListJdkSerializationRedisSerializer()
 
     override fun create(state: WebAuthnCeremonyState): Boolean {
         if (!clock.instant().isBefore(state.expiresAt)) return false

@@ -1,9 +1,9 @@
 package io.kudos.ms.auth.provider.oauth2.state
 
 import io.kudos.ability.data.memdb.redis.RedisTemplates
+import io.kudos.ability.data.memdb.redis.serializer.AllowListJdkSerializationRedisSerializer
 import org.springframework.data.redis.connection.ReturnType
 import org.springframework.data.redis.core.RedisCallback
-import org.springframework.data.redis.serializer.JdkSerializationRedisSerializer
 
 /** Redis implementation with atomic create and consume semantics. */
 open class RedisExternalLoginStateStore(
@@ -11,7 +11,8 @@ open class RedisExternalLoginStateStore(
 ) : IExternalLoginStateStore {
 
     private val template = redisTemplates.defaultRedisTemplate
-    private val serializer = JdkSerializationRedisSerializer()
+    // Only the stored value types may be read back; anything else planted in Redis is refused (H6).
+    private val serializer = AllowListJdkSerializationRedisSerializer()
 
     override fun create(state: ExternalLoginState): Boolean {
         val result = template.execute(RedisCallback<Long> { connection ->
