@@ -100,6 +100,42 @@ class AuthzDecisionApiTest : RdbAndRedisCacheTestBase() {
     // -------------------- 2..4. collect / condition / merge --------------------
 
     @Test
+    fun platformOnlyCodes_areDeniedToAGrantButNotToAPlatformAdmin() {
+        val previousCodes = authzProperties.platformOnlyPermissionCodes
+        val previousRoles = authzProperties.platformAdminRoleCodes
+        val previousTenants = authzProperties.platformAdminTenantIds
+        // Reserve the fixture's own namespace, so the staff grant sys:user:* would otherwise permit it.
+        authzProperties.platformOnlyPermissionCodes = setOf("sys:user:*")
+        authzProperties.platformAdminRoleCodes = setOf("KUDOS_PLATFORM_ADMIN_Kq2m")
+        authzProperties.platformAdminTenantIds = setOf("tenant-authz-1-Kq2m")
+        try {
+            val staffDecision = decide(staff, "sys:user:read")
+            assertFalse(staffDecision.permitted, "a tenant grant must not reach a platform-only code")
+            assertEquals(AuthzDecision.Reason.DENIED_BY_DEFAULT, staffDecision.reason)
+            assertTrue(decide(platform, "sys:user:read").permitted, "platform administrators keep it")
+        } finally {
+            authzProperties.platformOnlyPermissionCodes = previousCodes
+            authzProperties.platformAdminRoleCodes = previousRoles
+            authzProperties.platformAdminTenantIds = previousTenants
+        }
+    }
+
+    @Test
+    fun tenantAccessibleLookups_stayOpenUnderAPlatformOnlyPrefix() {
+        val previousCodes = authzProperties.platformOnlyPermissionCodes
+        val previousOpen = authzProperties.tenantAccessiblePermissionCodes
+        authzProperties.platformOnlyPermissionCodes = setOf("sys:user:*")
+        authzProperties.tenantAccessiblePermissionCodes = setOf("sys:user:read")
+        try {
+            assertTrue(decide(staff, "sys:user:read").permitted)
+            assertFalse(decide(staff, "sys:user:write").permitted)
+        } finally {
+            authzProperties.platformOnlyPermissionCodes = previousCodes
+            authzProperties.tenantAccessiblePermissionCodes = previousOpen
+        }
+    }
+
+    @Test
     fun wildcardGrant_permitsEveryCodeBelowIt() {
         val decision = decide(staff, "sys:user:read")
         assertTrue(decision.permitted)

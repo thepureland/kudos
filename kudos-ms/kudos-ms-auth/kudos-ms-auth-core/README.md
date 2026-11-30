@@ -110,6 +110,19 @@ interface IAuthzDecisionApi {
 决策路径必须是纯缓存命中（毫秒级、无 DB 访问）；`AuthzDecision` 携带命中依据
 （哪条授权/哪条 DENY），同一结构直接服务于审计与"为什么"端点（§10）。
 
+### 平台专属权限码 ✅
+
+sys 模块管理的是全平台数据（租户、数据源、域名、资源、字典、参数……），没有租户可以收窄。
+决策点在平台管理员短路之后、组织与授权求值之前，对 `kudos.ms.auth.authz.platform-only-permission-codes`
+命中的码一律 DENY（默认为 sys 管理 API 的全部资源 `sys:<resource>:*`），不论租户角色绑定了什么
+（包括 `*`）。`tenant-accessible-permission-codes` 列出仍对租户角色开放的只读查询：字典项与 i18n 批量
+读取、子系统列表，以及控制台租户感知页面用的 `sys:tenant:getTenantsBySubSystemCode`。
+
+- 升级影响：原先给租户角色绑定了 sys 码的部署，这些角色将失去对应的 sys 管理功能。
+- 把 `platform-only-permission-codes` 设为空可恢复纯授权求值。
+- 自行替换 `IAuthzDecisionProvider` 的部署不经过此检查。
+- 已知缺口：`getTenantsBySubSystemCode` 仍返回该子系统下全部租户（ID 与名称），待改为按调用者收窄。
+
 ## 2. 管理模型（PAP 之一：结构）
 
 ```

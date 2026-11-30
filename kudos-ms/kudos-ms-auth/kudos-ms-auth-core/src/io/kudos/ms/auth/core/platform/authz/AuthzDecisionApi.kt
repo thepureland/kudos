@@ -49,6 +49,7 @@ import org.springframework.beans.factory.annotation.Autowired
  * @author K
  * @author AI: Codex
  * @author AI: Claude
+ * @author AI: Claude Code
  * @since 1.0.0
  */
 @Primary
@@ -75,6 +76,16 @@ open class AuthzDecisionApi : IAuthzDecisionApi {
 
     @Resource
     private lateinit var principalDirectoryRegistry: PrincipalDirectoryRegistry
+
+    /** Decision tuning; the defaults apply where no bean is present (pure unit tests). */
+    @Autowired(required = false)
+    private var authzProperties: AuthzProperties = AuthzProperties()
+
+    private val platformOnlyGate: PlatformOnlyPermissionGate
+        get() = PlatformOnlyPermissionGate(
+            authzProperties.platformOnlyPermissionCodes,
+            authzProperties.tenantAccessiblePermissionCodes,
+        )
 
     /** Organization-mode decisions; absent in pure unit tests. */
     @Autowired(required = false)
@@ -106,6 +117,15 @@ open class AuthzDecisionApi : IAuthzDecisionApi {
                 AuthzDecision.Reason.PLATFORM_ADMIN,
                 code = request.permissionCode,
                 detail = "subject holds a platform administrator role",
+            )
+        }
+
+        // 1a. Platform-wide data is never a tenant role's to change, whatever the role binds (H5).
+        if (platformOnlyGate.isPlatformOnly(request.permissionCode)) {
+            return AuthzDecision.deny(
+                AuthzDecision.Reason.DENIED_BY_DEFAULT,
+                code = request.permissionCode,
+                detail = "the permission is reserved for platform administrators",
             )
         }
 
