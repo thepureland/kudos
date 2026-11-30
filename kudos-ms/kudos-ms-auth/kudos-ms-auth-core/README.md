@@ -173,11 +173,33 @@ interface IAuthzDecisionApi {
 | 角色→主体 bind | 一次授权 | canGrant(operator, role, subject) |
 | 组→主体 bind | 把 `rolesOf(组)` 全部授给该主体 | 对每个 role 跑 canGrant，全过才放行 |
 | 组→角色 bind | 把 role 授给 `subjectsOf(组)` 每个人（**广播式授权，最危险**） | 对每个成员跑 canGrant |
-| 角色→权限 bind | 扩大该角色所有持有者的权限 | 租户/子系统一致 + 编码存在性 |
+| 角色→权限 bind | 扩大该角色所有持有者的权限 | 租户可管理 + 资源存在且同子系统 + **操作者持有**（见下） |
 | 角色 parentId 变更 | 改变所有持有者经父链继承的权限集 | 环检测 + 租户一致 + **SoD 复验** |
 
 所有写入先归约成统一的 `GrantCandidate(roleId, principalId, via)` 再送审——把"绕过点"
 从"新写入路径的作者是否记得加校验"变成"是否走这个归约"。
+
+**角色→权限绑定的操作者持有规则**（`screenPermissionBindings`）：ALLOW 绑定只能交出操作者自己
+已持有的权限，否则租户管理员绑一条 `*` 就能升到平台级。
+
+- 判定：要绑的编码须被操作者可行使的编码（`IAuthzDecisionApi.permissionCodes`）中某一条按
+  `PermissionCodes.matches` 覆盖，因此持有 `auth:role:*` 可绑 `auth:role:read`，但不能绑 `*`、
+  `auth:*` 或 `sys:tenant:edit`。
+- DENY 另算：决策点合并时只剔除被 DENY 整条覆盖的 ALLOW，比 ALLOW 窄的 DENY 不留痕迹，所以另从
+  `resolveGrants` 取操作者的全部 DENY（**忽略条件**，从严），与要绑的编码有交集即拒绝。
+- 只经带条件的 ALLOW 持有的编码不算持有：`time=` 条件按时钟判定，空 context 下也可能为真，
+  否则上班时段内就能把它当成无条件 ALLOW 交出去。同一编码另有无条件 ALLOW 时仍算持有；
+  组织管理规则产生的编码不受影响，但若同一编码在 grants 中只以带条件 ALLOW 出现，它仍会被剔除
+  （从严误拦，不会越权）。
+- 按资源 id 绑定时按该资源的 `permissionCode` 判定；资源没有编码时不做持有判定。
+- DENY 绑定只会收窄，不做持有判定；按编码绑定不校验编码是否登记为资源（编码可带通配，也不一定是
+  资源）。
+- 平台管理员与无主体的受信任内部工作（如租户初始化）不受此限，与 `TenantAdministrationGuard`
+  的约定一致。
+- **对部署的影响**：默认 tenant-admin 种子只有 `auth:role:*`、`auth:group:*`、`user:account:*`，
+  所以默认租户管理员不能再把业务编码（如 `msg:*`）绑给本租户角色；需要时由部署方在
+  `TenantBootstrapProperties` 的种子里加上对应编码，或由平台管理员绑定。`copyRole` 经
+  `batchBind` 重新准入，同样受此约束。
 
 批量判定拆两段以免规模爆炸：与目标主体无关的部分（角色是否存在、属哪个租户）每个角色只算
 一次；与主体相关的部分（租户匹配、有效角色集、SoD）逐主体算，有效角色集按主体缓存（一次组

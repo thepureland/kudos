@@ -1,5 +1,6 @@
 package io.kudos.ms.auth.core.policy.iservice
 
+import io.kudos.ms.auth.common.authz.enums.PermissionEffect
 import io.kudos.ms.auth.core.policy.GrantCandidate
 import io.kudos.ms.auth.core.policy.GrantRejection
 
@@ -24,6 +25,7 @@ import io.kudos.ms.auth.core.policy.GrantRejection
  *
  * @author K
  * @author AI: Claude
+ * @author AI: Claude Code
  * @since 1.0.0
  */
 interface IAuthGrantPolicyService {
@@ -42,19 +44,31 @@ interface IAuthGrantPolicyService {
     fun screenGrants(candidates: Collection<GrantCandidate>): List<GrantRejection>
 
     /**
-     * Screens a role→permission binding: the addressed permissions must exist and belong to the
-     * role's tenant/subsystem, and each binding must address its permission exactly one way
-     * (a resource id **or** a permission code, never neither).
+     * Screens a role→permission binding:
+     *
+     * - the role must exist and be active, and the caller must be allowed to manage its tenant;
+     * - resource-id-addressed bindings must name an existing resource of the role's subsystem;
+     * - code-addressed bindings must not be blank (their existence and subsystem are not checked:
+     *   codes may carry wildcards and need not be registered resources);
+     * - at least one binding must be addressed;
+     * - for an [PermissionEffect.ALLOW] binding, an operator that is not a platform administrator may
+     *   only bind codes it already holds (a held wildcard covers the codes it matches) and that no DENY
+     *   on its effective roles overlaps, so binding can never widen a role past the operator's own
+     *   reach. A resource-id binding is judged by the resource's permission code. Calls without a
+     *   principal (trusted internal work) are not screened for containment.
      *
      * @param roleId the role gaining the permissions
      * @param resourceIds resource-id-addressed bindings
      * @param permissionCodes code-addressed bindings
+     * @param effect the effect of the bindings; containment applies to ALLOW only, since a DENY only
+     *   narrows
      * @return human-readable reasons, one per rejected binding; empty when all are admissible
      */
     fun screenPermissionBindings(
         roleId: String,
         resourceIds: Collection<String> = emptyList(),
         permissionCodes: Collection<String> = emptyList(),
+        effect: PermissionEffect = PermissionEffect.ALLOW,
     ): List<String>
 
     /**

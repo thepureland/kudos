@@ -1,5 +1,7 @@
 package io.kudos.ms.auth.core.role.service
 
+import io.kudos.ms.auth.common.authz.enums.PermissionEffect
+import io.kudos.ms.auth.common.role.vo.PermissionBindingRequest
 import io.kudos.ms.auth.core.platform.cache.ResourceIdsByRoleIdCache
 import io.kudos.ms.auth.core.role.dao.AuthRoleResourceDao
 import io.kudos.ms.auth.core.role.dao.AuthRoleDao
@@ -19,6 +21,7 @@ import org.springframework.context.ApplicationEventPublisher
 import org.mockito.Mockito.`when` as whenCalled
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -34,6 +37,8 @@ import kotlin.test.assertTrue
  *    newly-bound ids.
  *  - [AuthRoleResourceService.unbind]: success (delete>0 ⇒ event published with the trimmed id)
  *    and the no-op branch (delete==0 ⇒ false, no event).
+ *  - [AuthRoleResourceService.savePermissionBinding]: the binding is screened with its effect, and a
+ *    rejection stops the write.
  *  - [AuthRoleResourceService.exists]: the resourceId is trimmed before hitting the DAO.
  *  - [AuthRoleResourceService.getResourceIdsByRoleId] / [getRoleIdsByResourceId]: delegation and
  *    Set conversion.
@@ -45,6 +50,7 @@ import kotlin.test.assertTrue
  * @author K
  * @author AI: Codex
  * @author AI: Claude
+ * @author AI: Claude Code
  * @since 1.0.0
  */
 internal class AuthRoleResourceServiceUnitTest {
@@ -74,6 +80,10 @@ internal class AuthRoleResourceServiceUnitTest {
         f.isAccessible = true
         f.set(this, value)
     }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun anyStringCollection(): Collection<String> =
+        (ArgumentMatchers.anyCollection<String>() as Collection<String>?) ?: emptyList()
 
     @Suppress("UNCHECKED_CAST")
     private fun anyRelationCollection(): Collection<Any> =
@@ -139,6 +149,45 @@ internal class AuthRoleResourceServiceUnitTest {
         whenCalled(dao.deleteByRoleIdAndResourceId("role1", "ghost")).thenReturn(0)
         assertFalse(service.unbind("role1", "ghost"))
         verify(eventPublisher, never()).publishEvent(ArgumentMatchers.any())
+    }
+
+    // ---------------------------------------------------------------- savePermissionBinding
+
+    @Test
+    fun savePermissionBinding_rejectedByPolicy_writesNothing() {
+        whenCalled(
+            grantPolicyService.screenPermissionBindings("role1", emptyList(), listOf("*"), PermissionEffect.ALLOW),
+        ).thenReturn(listOf("operator does not hold permission *, so cannot bind it"))
+        assertFailsWith<IllegalArgumentException> {
+            service.savePermissionBinding(PermissionBindingRequest(roleId = "role1", permissionCode = " * "))
+        }
+        verify(dao, never()).insert(ArgumentMatchers.any<Any>() ?: Any())
+        verify(eventPublisher, never()).publishEvent(ArgumentMatchers.any())
+    }
+
+    @Test
+    fun savePermissionBinding_screensWithTheRequestedEffect() {
+        whenCalled(dao.insert(ArgumentMatchers.any<Any>() ?: Any())).thenReturn("binding1")
+        service.savePermissionBinding(
+            PermissionBindingRequest(roleId = "role1", permissionCode = "sys:tenant:edit", effect = "deny"),
+        )
+        verify(grantPolicyService)
+            .screenPermissionBindings("role1", emptyList(), listOf("sys:tenant:edit"), PermissionEffect.DENY)
+    }
+
+    @Test
+    fun savePermissionBinding_unknownEffect_isRefusedBeforeScreening() {
+        assertFailsWith<IllegalArgumentException> {
+            service.savePermissionBinding(
+                PermissionBindingRequest(roleId = "role1", permissionCode = "auth:role:read", effect = "ALOW"),
+            )
+        }
+        verify(grantPolicyService, never()).screenPermissionBindings(
+            ArgumentMatchers.anyString(),
+            anyStringCollection(),
+            anyStringCollection(),
+            ArgumentMatchers.any(PermissionEffect::class.java) ?: PermissionEffect.ALLOW,
+        )
     }
 
     // ---------------------------------------------------------------- exists / getters

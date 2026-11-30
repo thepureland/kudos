@@ -3,10 +3,12 @@ package io.kudos.ms.auth.core.policy.service.impl
 import io.kudos.base.logger.LogFactory
 import io.kudos.ms.auth.common.authz.api.IAuthzDecisionApi
 import io.kudos.ms.auth.common.authz.enums.PermissionEffect
+import io.kudos.ms.auth.common.authz.support.PermissionCodes
 import io.kudos.ms.auth.common.authz.vo.SubjectRef
 import io.kudos.ms.auth.core.group.dao.AuthGroupDao
 import io.kudos.ms.auth.core.group.dao.AuthGroupRoleDao
 import io.kudos.ms.auth.core.group.dao.AuthGroupUserDao
+import io.kudos.ms.auth.core.platform.authz.PlatformAdministratorPolicy
 import io.kudos.ms.auth.core.platform.cache.AffectedUserResolver
 import io.kudos.ms.auth.core.principal.PrincipalDirectoryRegistry
 import io.kudos.ms.auth.core.version.dao.AuthPrincipalVersionDao
@@ -20,6 +22,7 @@ import io.kudos.ms.auth.core.role.dao.AuthRoleUserDao
 import io.kudos.ms.auth.core.role.exclusion.service.iservice.IAuthRoleExclusionService
 import io.kudos.ms.auth.core.role.model.po.AuthRole
 import io.kudos.ms.sys.core.resource.cache.SysResourceHashCache
+import io.kudos.ms.user.common.passport.CurrentUserKit
 import io.kudos.ms.user.core.account.cache.UserAccountHashCache
 import jakarta.annotation.Resource
 import org.springframework.stereotype.Service
@@ -37,6 +40,7 @@ import org.springframework.transaction.annotation.Transactional
  * @author K
  * @author AI: Codex
  * @author AI: Claude
+ * @author AI: Claude Code
  * @since 1.0.0
  */
 @Service
@@ -84,6 +88,9 @@ open class AuthGrantPolicyService : IAuthGrantPolicyService {
 
     @Resource
     private lateinit var tenantAdministrationGuard: TenantAdministrationGuard
+
+    @Resource
+    private lateinit var platformAdministratorPolicy: PlatformAdministratorPolicy
 
     private val log = LogFactory.getLog(this::class)
 
@@ -218,11 +225,29 @@ open class AuthGrantPolicyService : IAuthGrantPolicyService {
         roleId: String,
         resourceIds: Collection<String>,
         permissionCodes: Collection<String>,
+        effect: PermissionEffect,
     ): List<String> {
         val role = authRoleDao.get(roleId) ?: return listOf("role ${roleId} does not exist")
         tenantAdministrationGuard.assertCanManage(role.tenantId)
         if (!role.active) return listOf("role ${roleId} is inactive")
         val reasons = mutableListOf<String>()
+        // An ALLOW binding widens every holder of the role, so a tenant operator may only hand on what
+        // it can already exercise. Without this, a tenant administrator could bind `*` and reach
+        // platform endpoints. A DENY binding only narrows and is not screened for containment.
+        val reach by lazy(LazyThreadSafetyMode.NONE) { bindingOperatorReach() }
+        fun screenContainment(code: String, addressedAs: String) {
+            if (effect != PermissionEffect.ALLOW) return
+            when (val operatorReach = reach) {
+                BindingReach.Unrestricted -> Unit
+                is BindingReach.Holds -> {
+                    if (!PermissionCodes.anyMatches(operatorReach.allowed, code)) {
+                        reasons += "operator does not hold permission ${code}${addressedAs}, so cannot bind it"
+                    } else if (operatorReach.denied.any { overlaps(it, code) }) {
+                        reasons += "operator is denied part of permission ${code}${addressedAs}, so cannot bind it"
+                    }
+                }
+            }
+        }
 
         if (resourceIds.isNotEmpty()) {
             val found = sysResourceHashCache.getResourcesByIds(resourceIds.map { it.trim() }.toSet())
@@ -239,13 +264,18 @@ open class AuthGrantPolicyService : IAuthGrantPolicyService {
                     reasons += "resource ${id} belongs to subsystem ${resource.subSystemCode}, " +
                         "role ${roleId} to ${role.subsysCode}"
                 }
+                resource.permissionCode?.trim()?.takeIf { it.isNotEmpty() }
+                    ?.let { screenContainment(it, " (resource ${id})") }
             }
         }
 
-        for (code in permissionCodes) {
-            if (code.isBlank()) {
+        for (rawCode in permissionCodes) {
+            val code = rawCode.trim()
+            if (code.isEmpty()) {
                 reasons += "permission code must not be blank"
+                continue
             }
+            screenContainment(code, "")
         }
 
         if (resourceIds.isEmpty() && permissionCodes.isEmpty()) {
@@ -403,6 +433,80 @@ open class AuthGrantPolicyService : IAuthGrantPolicyService {
             .filter { PermissionEffect.fromCode(it.effect) == PermissionEffect.ALLOW }
             .mapNotNull { binding -> resolveCode(binding.permissionCode, binding.resourceId) }
             .toSet()
+    }
+
+    /**
+     * What the current operator may hand on through an ALLOW binding.
+     *
+     * No principal (trusted internal work such as tenant bootstrap) and platform administrators are
+     * [BindingReach.Unrestricted], matching [TenantAdministrationGuard]. Otherwise the operator's
+     * exercisable codes are taken from the decision point, and every DENY among the operator's
+     * resolved grants is collected separately — conditions ignored — because the decision point only
+     * drops an ALLOW that a DENY covers entirely, so a narrower DENY would otherwise leave no trace.
+     * Codes the operator holds only through conditional ALLOW grants are not counted as held.
+     *
+     * @return the operator's reach; never null
+     */
+    private fun bindingOperatorReach(): BindingReach {
+        val operator = CurrentUserKit.currentPrincipalOrNull() ?: return BindingReach.Unrestricted
+        if (platformAdministratorPolicy.isPlatformAdministrator(operator.id)) return BindingReach.Unrestricted
+        val subject = SubjectRef.ofUser(operator.id)
+        val grants = authzDecisionApi.resolveGrants(subject)
+        fun codesOf(effect: PermissionEffect, conditional: Boolean?): Set<String> = grants.asSequence()
+            .filter { it.effect == effect }
+            .filter { conditional == null || it.condition.isNullOrBlank() != conditional }
+            .mapNotNull { it.permissionCode.trim().takeIf(String::isNotEmpty) }
+            .toSet()
+        val denied = codesOf(PermissionEffect.DENY, conditional = null)
+        // An ALLOW the operator holds only under a condition (e.g. a time window, which the decision
+        // point evaluates against the clock even with an empty context) must not be handed on as an
+        // unconditional one. Codes that come from administration rules rather than grants are kept.
+        val conditionalOnly = codesOf(PermissionEffect.ALLOW, conditional = true) -
+            codesOf(PermissionEffect.ALLOW, conditional = false)
+        val allowed = authzDecisionApi.permissionCodes(subject).filterNot { it.trim() in conditionalOnly }.toSet()
+        return BindingReach.Holds(allowed, denied)
+    }
+
+    /**
+     * Whether some concrete code is matched by both [first] and [second] under [PermissionCodes]
+     * rules: a trailing `*` absorbs one or more remaining segments, any other `*` exactly one.
+     *
+     * @param first a permission code, possibly with wildcard segments
+     * @param second a permission code, possibly with wildcard segments
+     * @return true when the two codes share at least one concrete code
+     */
+    private fun overlaps(first: String, second: String): Boolean {
+        val a = first.trim().split(PermissionCodes.SEPARATOR)
+        val b = second.trim().split(PermissionCodes.SEPARATOR)
+        var index = 0
+        while (true) {
+            val aEnded = index >= a.size
+            val bEnded = index >= b.size
+            if (aEnded || bEnded) return aEnded && bEnded
+            val segmentA = a[index]
+            val segmentB = b[index]
+            val trailingA = segmentA == PermissionCodes.WILDCARD && index == a.lastIndex
+            val trailingB = segmentB == PermissionCodes.WILDCARD && index == b.lastIndex
+            if (trailingA || trailingB) return true
+            if (segmentA != PermissionCodes.WILDCARD && segmentB != PermissionCodes.WILDCARD &&
+                segmentA != segmentB
+            ) return false
+            index++
+        }
+    }
+
+    /** The operator's reach when screening an ALLOW binding; see [bindingOperatorReach]. */
+    private sealed interface BindingReach {
+        /** No containment applies. */
+        data object Unrestricted : BindingReach
+
+        /**
+         * Containment applies.
+         *
+         * @property allowed codes the operator can exercise
+         * @property denied codes denied on any of the operator's effective roles, conditions ignored
+         */
+        data class Holds(val allowed: Set<String>, val denied: Set<String>) : BindingReach
     }
 
     /** Every permission code the principal can exercise, as the decision point resolves them. */

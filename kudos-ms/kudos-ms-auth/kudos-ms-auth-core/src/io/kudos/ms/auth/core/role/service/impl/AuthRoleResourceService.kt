@@ -27,6 +27,7 @@ import org.springframework.transaction.annotation.Transactional
  * @author AI: Codex
  * @author AI: Cursor
  * @author AI: Claude
+ * @author AI: Claude Code
  * @since 1.0.0
  */
 @Service
@@ -135,17 +136,22 @@ open class AuthRoleResourceService(
         assertCanManageRole(request.roleId)
         val code = request.permissionCode.trim()
         require(code.isNotEmpty()) { "a permission binding must name its code." }
-        val reasons = grantPolicyService.screenPermissionBindings(request.roleId, permissionCodes = listOf(code))
-        require(reasons.isEmpty()) {
-            "Grant policy rejected this binding:\n" + reasons.joinToString("\n") { "  - ${it}" }
-        }
         // Unrecognised effects normalise to ALLOW rather than being guessed at — but a typo that
         // silently became ALLOW when DENY was meant would be the dangerous direction, so the caller
-        // is validated instead of trusted.
+        // is validated instead of trusted. Validated before screening, which depends on the effect.
         require(PermissionEffect.entries.any { it.name.equals(request.effect.trim(), ignoreCase = true) }) {
             "Unknown effect '${request.effect}'; expected ALLOW or DENY."
         }
-        val effect = PermissionEffect.fromCode(request.effect).name
+        val permissionEffect = PermissionEffect.fromCode(request.effect)
+        val reasons = grantPolicyService.screenPermissionBindings(
+            request.roleId,
+            permissionCodes = listOf(code),
+            effect = permissionEffect,
+        )
+        require(reasons.isEmpty()) {
+            "Grant policy rejected this binding:\n" + reasons.joinToString("\n") { "  - ${it}" }
+        }
+        val effect = permissionEffect.name
         val condition = request.condition?.trim()?.takeIf { it.isNotEmpty() }
 
         val existing = dao.searchBindingsByRoleIds(listOf(request.roleId))
