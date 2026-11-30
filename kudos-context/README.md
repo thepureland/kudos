@@ -187,7 +187,7 @@ Spring Boot 启动
                  统计基于"剩余 bean 集合移除"（幂等），同一 beanName 两条路径都走过也只记一次
 ```
 
-`@EnableKudos` 注解在应用主类上启用此机制，扫描路径目前硬编码为 `io.kudos.context` / `io.kudos.ability` / `io.kudos.ms` —— 业务方自己的包名不会被扫到（见 [已知约束 4](#已知约束与陷阱)）。`@EnableKudos(exclusions = [Foo::class, ...])` 可在启动时按 `KClass` 排除特定初始化器。
+`@EnableKudos` 注解在应用主类上启用此机制，扫描路径目前硬编码为 `io.kudos.context` / `io.kudos.ability` / `io.kudos.ai` / `io.kudos.ms`（`io.kudos.ai` 对应 kudos-ai 的能力模块） —— 业务方自己的包名不会被扫到（见 [已知约束 4](#已知约束与陷阱)）。`@EnableKudos(exclusions = [Foo::class, ...])` 可在启动时按 `KClass` 排除特定初始化器。
 
 ### 6. JSR-380 自定义校验器：Spring 注入
 
@@ -208,7 +208,7 @@ Spring Boot 启动
 1. **`KudosContextHolder.get()` 自动创建**：未初始化时返回新实例并写入 ThreadLocal。这是有意行为（避免每个 caller 写 null check），但代价是"上下文未注入"会被静默掩盖。需明确区分场景的代码请用 `getOrNull()`。
 2. **`InheritableThreadLocal` 不传给线程池里已存在的 worker**：只有"父线程创建子线程"时拷贝当前快照。线程池 warmup 后的 worker 看不到主线程后来 `set` 的上下文。
 3. **`LockTool.hasKeyLock` 命名反直觉**（已 `@Deprecated`）：返回 `!tryLock(...)`，"拿不到锁时为 true"。直接用 `!lockProvider.tryLock(...)`。
-4. **`ComponentInitializerSelector` 扫描路径硬编码**：只看 `io.kudos.context` / `io.kudos.ability` / `io.kudos.ms`。自定义业务包不会被自动发现。
+4. **`ComponentInitializerSelector` 扫描路径硬编码**：只看 `io.kudos.context` / `io.kudos.ability` / `io.kudos.ai` / `io.kudos.ms`。自定义业务包不会被自动发现。
 5. **`ComponentInitializationDispatcher.getEarlyBeanReference`**：~~循环依赖 / CGLIB 代理场景下可能造成 `remainingCount` 双扣减、`afterInit` 触发时机偏移~~ 已修复——完成度统计改为"剩余 bean 集合移除"（`Set.remove` 幂等），同一 beanName 经 early-reference 与正常初始化两条路径进入也只计一次。集成测试覆盖仍待补。
 6. **`CustomConstraintValidatorFactory` 维护一份私有 `applicationContext`**：Spring 父类把同名字段标 `private`，Kotlin 属性解析撞名导致无法直接读父类版本——所以子类自己开一份。看起来像反模式，实际是 Kotlin/Spring 互操作下的最小冗余。
 7. **失败数据重试锁超时 vs 处理时长**：`FailedDataRetryScanner.lockRetry` 用 600 秒租约，若实际处理超过会被其它实例并行获取。处理短或重试幂等的场景安全；批量耗时场景需配置更长租约。

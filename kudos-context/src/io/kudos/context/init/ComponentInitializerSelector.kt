@@ -12,6 +12,7 @@ import kotlin.reflect.KClass
  * Automatically imports configuration classes that implement IComponentInitializer from jars on the classpath.
  *
  * @author K
+ * @author AI: Claude Code
  * @since 1.0.0
  */
 open class ComponentInitializerSelector : ImportSelector {
@@ -20,8 +21,9 @@ open class ComponentInitializerSelector : ImportSelector {
     private val log = LogFactory.getLog(this::class)
 
     /**
-     * Scan all [IComponentInitializer] implementations under the three fixed root packages
-     * (`io.kudos.context` / `io.kudos.ability` / `io.kudos.ms`), drop the classes excluded by
+     * Scan all [IComponentInitializer] implementations under the fixed root packages
+     * (`io.kudos.context` / `io.kudos.ability` / `io.kudos.ai` / `io.kudos.ms`; `io.kudos.ai` covers the
+     * kudos-ai ability modules), drop the classes excluded by
      * `@EnableKudos(exclusions=...)`, and import the rest.
      *
      * @param importingClassMetadata Annotation metadata of the application's main class, used to read
@@ -32,7 +34,7 @@ open class ComponentInitializerSelector : ImportSelector {
      */
     override fun selectImports(importingClassMetadata: AnnotationMetadata): Array<String> {
         val exclusions = getExclusionComponentInitializer(importingClassMetadata)
-        return listOf("io.kudos.context", "io.kudos.ability", "io.kudos.ms")
+        return listOf("io.kudos.context", "io.kudos.ability", "io.kudos.ai", "io.kudos.ms")
             .flatMap { location -> ScanKit.findImplementations(location, IComponentInitializer::class) }
             .filterNot { it in exclusions }
             .map { it.qualifiedName ?: it.simpleName ?: "Unknown" }

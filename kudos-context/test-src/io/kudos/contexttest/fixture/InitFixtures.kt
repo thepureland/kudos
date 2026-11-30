@@ -8,7 +8,7 @@ import org.springframework.context.annotation.Configuration
 /**
  * Fixtures for ComponentInitializationDispatcher / ComponentInitializerSelector tests.
  *
- * Deliberately placed OUTSIDE the io.kudos.context / io.kudos.ability / io.kudos.ms roots
+ * Deliberately placed OUTSIDE the io.kudos.context / io.kudos.ability / io.kudos.ai / io.kudos.ms roots
  * scanned by ComponentInitializerSelector, so these classes are never auto-imported into the
  * Spring Boot test context of other test classes (@EnableKudosTest) running in the same JVM.
  *

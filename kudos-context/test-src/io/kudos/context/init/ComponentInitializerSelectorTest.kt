@@ -1,5 +1,6 @@
 package io.kudos.context.init
 
+import io.kudos.ai.contexttest.fixture.AiRootProbeInitializer
 import org.springframework.core.type.AnnotationMetadata
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -11,6 +12,7 @@ import kotlin.test.assertTrue
  *
  * Coverage:
  * - selectImports scans the fixed kudos roots and returns initializer class names
+ * - initializers under the io.kudos.ai root (kudos-ai ability modules) are imported too
  * - @EnableKudos(exclusions=[...]) removes the excluded initializer from the result (and logs it)
  * - A bootstrap class without @EnableKudos yields no exclusions
  *
@@ -35,6 +37,16 @@ internal class ComponentInitializerSelectorTest {
             .selectImports(AnnotationMetadata.introspect(AppWithoutEnableKudos::class.java))
         assertTrue(ContextAutoConfiguration::class.qualifiedName in result)
         assertTrue(ValidatorAutoConfiguration::class.qualifiedName in result)
+    }
+
+    @Test
+    fun selectImportsIncludesInitializersUnderKudosAiRoot() {
+        val result = ComponentInitializerSelector()
+            .selectImports(AnnotationMetadata.introspect(AppWithoutEnableKudos::class.java))
+        assertTrue(
+            AiRootProbeInitializer::class.qualifiedName in result,
+            "initializers of kudos-ai ability modules (io.kudos.ai.*) must be imported"
+        )
     }
 
     @Test
