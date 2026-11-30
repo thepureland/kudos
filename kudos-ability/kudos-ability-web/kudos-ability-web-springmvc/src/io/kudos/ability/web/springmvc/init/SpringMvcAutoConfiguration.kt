@@ -1,5 +1,6 @@
 package io.kudos.ability.web.springmvc.init
 
+import io.kudos.ability.web.springmvc.filter.CrossOriginRequestFilter
 import io.kudos.ability.web.springmvc.filter.IWebContextInitFilter
 import io.kudos.ability.web.springmvc.filter.WebContextInitFilter
 import io.kudos.ability.web.springmvc.handler.BadRequestExceptionHandler
@@ -64,6 +65,7 @@ import java.util.EventListener
  * @author K
  * @author AI: Codex
  * @author AI: Claude
+ * @author AI: Claude Code
  * @since 1.0.0
  */
 @Configuration
@@ -142,6 +144,21 @@ open class SpringMvcAutoConfiguration(
         registration.addUrlPatterns("/*")
         registration.setName("contextInitFilter")
         registration.order = SessionRepositoryFilter.DEFAULT_ORDER + 1
+        return registration
+    }
+
+    /**
+     * Register [CrossOriginRequestFilter] ahead of the session filter, so a forged cross-site request is refused
+     * before the session it rides on is even loaded.
+     */
+    @Bean
+    @ConditionalOnMissingBean(name = ["crossOriginRequestFilterRegistration"])
+    open fun crossOriginRequestFilterRegistration(): FilterRegistrationBean<Filter> {
+        val registration = FilterRegistrationBean<Filter>()
+        registration.setFilter(CrossOriginRequestFilter(properties.csrf, properties.cors))
+        registration.addUrlPatterns("/*")
+        registration.setName("crossOriginRequestFilter")
+        registration.order = SessionRepositoryFilter.DEFAULT_ORDER - 1
         return registration
     }
 

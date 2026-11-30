@@ -19,6 +19,7 @@ Spring MVC 适配层。给业务侧提供：
 
 ```
 servlet container
+  → CrossOriginRequestFilter (order=DEFAULT-1) → 跨站的写请求直接 403，不加载 session
   → SessionRepositoryFilter (Spring Session，若应用启用)
   → WebContextInitFilter (order=DEFAULT+1) → KudosContextHolder.set(ctx) + 回写 X-Trace-Id
      → DispatcherServlet
@@ -159,13 +160,37 @@ bean 定义注册在自动配置**之前**。这个顺序让这里的条件能�
 `Access-Control-Allow-Methods` 硬写成 `*`，覆盖掉 `addCorsMappings` 刚协商好的结果——
 两个写方对同一批响应头各执一词。Spring 自己的实现已正确处理 preflight、`Vary` 头和凭证规则。
 
-默认值仍然宽松（`allowed-origin-patterns=[*]` + `allow-credentials=true`）以免挡住开发，
-但**这个组合等价于"任意站点都可以用已登录用户的身份调用本 API"**。现在有两点改进：
+默认拒绝跨源访问：`allowed-origins` 与 `allowed-origin-patterns` 均为空，`allow-credentials=false`。
+需要跨源时显式配置受信 origin（`cors.allowed-origins` 非空时自动忽略 `allowed-origin-patterns`）；
+通配 origin 不能与凭证同时使用。CSRF 保护只沿用**允许凭证**的 CORS origin（见下节）。
 
-- 可以纯用 yml 收紧，不必再自定义 `WebMvcConfigurer`
-- 该组合仍然生效时，启动日志会打 WARN，任何忘记收紧的环境都能在日志里看见
+### 跨站请求伪造（CSRF）
 
-收紧只需设 `cors.allowed-origins`（非空时自动忽略 `allowed-origin-patterns`）。
+身份放在 servlet session cookie 里，浏览器会替任何页面（包括外站的表单）带上它，所以本模块默认开启
+`CrossOriginRequestFilter`，排在 session 加载之前。只检查写请求（GET/HEAD/OPTIONS/TRACE 之外的方法）：
+
+1. `Sec-Fetch-Site` 为 `same-origin` 或 `none`：放行。
+2. 否则若带 `Origin`：必须是本机自身的 origin，或受信前端 origin——`csrf.allowed-origins`；未配置时沿用
+   **允许凭证**（`cors.allow-credentials=true`）的 CORS origin。含 `*` 的项一律不信任，`Origin: null` 拒绝。
+3. 两个头都没有：视为非浏览器客户端（服务间调用、脚本），放行；`csrf.reject-missing-origin=true` 时拒绝。
+
+被拒的请求返回 403，body 为 `{"code":"CROSS_ORIGIN_REQUEST_REJECTED",...}`。
+
+同时 session cookie 默认改为 `SameSite=Lax`、`HttpOnly`（本模块 yml 中的
+`server.servlet.session.cookie.*`，应用自己的配置可覆盖）。`Secure` 留给部署设置，强制会破坏本地 http 开发。
+
+**升级与部署注意**
+
+- 前端与 API 不同 origin 时，把前端 origin 加进 `csrf.allowed-origins`（或配好允许凭证的 CORS）。
+- 浏览器只对 HTTPS 与 localhost 发 `Sec-Fetch-Site`。纯 HTTP、且代理改写了 Host 或终结了 TLS 时，
+  同源请求只能靠 `Origin` 与请求自身的 scheme/host/port 比对，会被误判为跨站：要么设
+  `server.forward-headers-strategy`（让应用看到原始 host），要么把公开 origin 列进 `csrf.allowed-origins`。
+  kudos-console-ui 用 `http://kudos.io:8888` 或区网 IP 打开开发服务器（Vite 代理会改写 Host）就属于这种情况，
+  需在后端开发配置里加 `csrf.allowed-origins: [http://kudos.io:8888]`；用 `localhost` 打开则不受影响。
+- 前端与 API **跨站**部署、靠 `credentials: 'include'` 带 cookie 的应用，`SameSite=Lax` 会让浏览器丢掉 cookie，
+  需自行改回 `same-site: none` 并加 `secure: true`。
+- IdP 以 `response_mode=form_post` 回调等外站合法 POST，用 `csrf.exclude-path-patterns` 豁免。
+- 不保护"会改状态的 GET"；这类端点应改为 POST。
 
 ### IP / UA 解析
 
@@ -249,6 +274,12 @@ kudos:
             - https://admin.example.com
           allow-credentials: true
           max-age: 86400
+        csrf:
+          enabled: true                 # 跨站写请求 403
+          allowed-origins:              # 受信前端 origin；空 = 沿用允许凭证的 CORS origin
+            - https://admin.example.com
+          reject-missing-origin: false  # true = 无 Origin/Sec-Fetch-Site 的写请求也拒绝
+          exclude-path-patterns: []     # 外站合法 POST 的路径
         context:
           trace-id-header: X-Trace-Id   # 公开头：读写同名；置空串则整个停用
           additional-trace-key-headers: # 追加读取的头（按序），默认内部 Feign 头
@@ -277,6 +308,8 @@ server:
 - `WebContextInitFilterTest` —— session / cookie / header 拷贝、traceKey 校验（CR/LF 注入、
   超长、空格一律拒绝）、traceId 回写、排除路径、非 HTTP 请求穿透、异常时清理
 - `SpringMvcAutoConfigurationTest` —— bean 装配、消息转换器替换与顺序、CORS 属性绑定
+- `CrossOriginRequestFilterTest` / `CrossOriginRequestWiringTest` —— 跨站写请求拒绝、受信 origin、
+  代理改写 Host、过滤器顺序与 yml 默认值（SameSite=Lax / HttpOnly）
 - `TomcatServerTest` / `JettyServerTest` —— 容器装配启动 hello-world，**并断言实际启动的
   就是配置指定的那个容器**（两种容器都在测试 classpath 上，Boot 平局时偏向 Tomcat，
   没有这条断言的话 Jetty 用例会在 Tomcat 上跑通、什么也没验证）
@@ -286,8 +319,6 @@ server:
 
 ## 已知限制 / 后续工作
 
-- ❗ 默认 CORS 配置仍然开放（`allowed-origin-patterns=[*]` + `allow-credentials=true`），
-  生产部署必须收紧；现在可纯 yml 收紧，且启动会打 WARN
 - ❗ **失败响应的 message 仍然是未解析的 i18n key**。`ApiResponse.fail(errorCode)` 用的是
   `IErrorCodeEnum.displayText`，配了前缀时返回的是 `sys.error-msg.default.4002` 这样的 key。
   成功响应已在源头修掉，失败侧要真正解析需要接入 `MessageSource`，属新增能力而非修复，

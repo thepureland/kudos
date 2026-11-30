@@ -12,6 +12,27 @@ kudos:
         #
         # Set it (TOMCAT / JETTY) only when several container dependencies coexist and one has to win
         # deterministically — this module's own test matrix being the motivating case.
+        csrf:
+          # Unsafe requests (POST/PUT/PATCH/DELETE) a browser sends from another site are refused with 403.
+          enabled: true
+          # Front-end origins trusted besides this host; empty = trust the CORS origins that allow credentials.
+          # Behind a proxy that rewrites Host over plain HTTP, list the public origin here (or set
+          # server.forward-headers-strategy), or same-origin writes get 403.
+          allowed-origins: []
+          # true = also refuse unsafe requests carrying neither Origin nor Sec-Fetch-Site (non-browser clients).
+          reject-missing-origin: false
+          # Paths a foreign site legitimately posts to (e.g. an IdP with response_mode=form_post).
+          exclude-path-patterns: []
+
+# The session cookie carries identity. Lax keeps it off cross-site sub-requests and form posts while still
+# sending it on top-level navigation back from an identity provider (Strict would drop it there).
+# `secure` is left to deployments: forcing it breaks plain-http local development.
+server:
+  servlet:
+    session:
+      cookie:
+        same-site: lax
+        http-only: true
 
 # `server.max-request-hold` / `server.max-request-exclude` used to be declared here. They were removed:
 # no code in this repository ever read them, so they advertised a request-throttling guard that did not

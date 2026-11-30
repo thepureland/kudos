@@ -14,6 +14,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties
  *
  * @author K
  * @author AI: Claude
+ * @author AI: Claude Code
  * @since 1.0.0
  */
 @ConfigurationProperties(prefix = "kudos.ability.web.springmvc")
@@ -39,6 +40,9 @@ open class SpringMvcProperties {
 
     /** Request-context / tracing behaviour of [io.kudos.ability.web.springmvc.filter.WebContextInitFilter]. */
     var context: Context = Context()
+
+    /** Cross-site request forgery protection of [io.kudos.ability.web.springmvc.filter.CrossOriginRequestFilter]. */
+    var csrf: Csrf = Csrf()
 
     /**
      * CORS settings.
@@ -77,6 +81,39 @@ open class SpringMvcProperties {
 
         /** Preflight cache lifetime, in seconds. */
         var maxAge: Long = 24 * 60 * 60
+
+    }
+
+    /**
+     * Cross-site request forgery protection: unsafe requests a browser sends from another site are refused.
+     * Identity rides on the session cookie, which a browser attaches even to a foreign page's form post.
+     */
+    open class Csrf {
+
+        /** Whether to refuse cross-site unsafe requests. */
+        var enabled: Boolean = true
+
+        /**
+         * Exact front-end origins (scheme://host[:port]) trusted to send unsafe requests, besides this host
+         * itself; an entry containing `*` fails startup. When empty, the CORS origins ([Cors.allowedOrigins],
+         * else [Cors.allowedOriginPatterns]) are trusted only if [Cors.allowCredentials] is true, and only their
+         * entries without `*`. List the console's origin here when it is served from another host than the API,
+         * or when a proxy rewrites Host over plain HTTP.
+         */
+        var allowedOrigins: List<String> = emptyList()
+
+        /**
+         * Whether an unsafe request carrying neither `Origin` nor `Sec-Fetch-Site` is refused. Browsers always
+         * send one of them, so such requests come from services and scripts; refusing them is for deployments
+         * where no non-browser client calls this application.
+         */
+        var rejectMissingOrigin: Boolean = false
+
+        /**
+         * Ant-style paths that are not checked, for endpoints a foreign site legitimately posts to (for example
+         * an identity provider using `response_mode=form_post`).
+         */
+        var excludePathPatterns: List<String> = emptyList()
 
     }
 
