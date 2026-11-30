@@ -1,9 +1,11 @@
 package io.kudos.ms.msg.core.send.service.impl
 
-import io.kudos.base.support.service.impl.BaseCrudService
+import io.kudos.ms.msg.core.instance.dao.MsgInstanceDao
 import io.kudos.ms.msg.core.send.dao.MsgSendDao
 import io.kudos.ms.msg.core.send.model.po.MsgSend
 import io.kudos.ms.msg.core.send.service.iservice.IMsgSendService
+import io.kudos.ms.msg.core.support.security.MsgTenantOwnedCrudService
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.LocalDateTime
@@ -14,13 +16,24 @@ import java.time.LocalDateTime
  *
  * @author K
  * @author AI: Codex
+ * @author AI: Claude Code
  * @since 1.0.0
  */
 @Service
 @Transactional
 open class MsgSendService(
     dao: MsgSendDao
-) : BaseCrudService<String, MsgSend, MsgSendDao>(dao), IMsgSendService {
+) : MsgTenantOwnedCrudService<MsgSend, MsgSendDao>(dao), IMsgSendService {
+
+    override fun newEntity(): MsgSend = MsgSend()
+
+    @Autowired
+    private lateinit var instanceDao: MsgInstanceDao
+
+    /** A send may only deliver an instance of its own tenant. */
+    override fun assertReferencesIn(tenantId: String, entity: MsgSend) {
+        require(instanceDao.get(entity.instanceId)?.tenantId == tenantId) { "Message instance not found in this tenant" }
+    }
 
     override fun findByIdempotencyKey(tenantId: String, idempotencyKey: String): MsgSend? =
         dao.andSearch(

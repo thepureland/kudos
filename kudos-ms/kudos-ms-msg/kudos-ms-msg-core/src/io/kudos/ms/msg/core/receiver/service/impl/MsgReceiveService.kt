@@ -4,12 +4,15 @@ import io.kudos.base.query.Criteria
 import io.kudos.base.query.eq
 import io.kudos.base.query.inList
 import io.kudos.base.query.sort.Order
-import io.kudos.base.support.service.impl.BaseCrudService
 import io.kudos.ms.msg.common.receiver.enums.MsgReceiveStatusEnum
 import io.kudos.ms.msg.common.receiver.vo.MsgReceiveCacheEntry
 import io.kudos.ms.msg.core.receiver.dao.MsgReceiveDao
 import io.kudos.ms.msg.core.receiver.model.po.MsgReceive
 import io.kudos.ms.msg.core.receiver.service.iservice.IMsgReceiveService
+import io.kudos.ms.msg.core.send.dao.MsgSendDao
+import io.kudos.ms.msg.core.support.security.MsgTenantOwnedCrudService
+import io.kudos.ms.user.core.account.dao.UserAccountDao
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.LocalDateTime
@@ -20,13 +23,35 @@ import java.time.LocalDateTime
  *
  * @author K
  * @author AI: Codex
+ * @author AI: Claude Code
  * @since 1.0.0
  */
 @Service
 @Transactional
 open class MsgReceiveService(
     dao: MsgReceiveDao
-) : BaseCrudService<String, MsgReceive, MsgReceiveDao>(dao), IMsgReceiveService {
+) : MsgTenantOwnedCrudService<MsgReceive, MsgReceiveDao>(dao), IMsgReceiveService {
+
+    override fun newEntity(): MsgReceive = MsgReceive()
+
+    @Autowired
+    private lateinit var sendDao: MsgSendDao
+
+    @Autowired
+    private lateinit var userAccountDao: UserAccountDao
+
+    /**
+     * A receipt may only belong to a send of its own tenant, and land in the inbox of an account that
+     * serves that tenant: inbox reads go by receiver alone, so a foreign receiver would see this tenant's
+     * message.
+     */
+    override fun assertReferencesIn(tenantId: String, entity: MsgReceive) {
+        require(sendDao.get(entity.sendId)?.tenantId == tenantId) { "Message send not found in this tenant" }
+        val receiver = userAccountDao.get(entity.receiverId)
+        require(receiver != null && tenantAccess.accountServesTenant(receiver.tenantId, receiver.organizationId, tenantId)) {
+            "Message receiver not found in this tenant"
+        }
+    }
 
     @Transactional(readOnly = true)
     override fun getReceivesByUserId(receiverId: String): List<MsgReceiveCacheEntry> =

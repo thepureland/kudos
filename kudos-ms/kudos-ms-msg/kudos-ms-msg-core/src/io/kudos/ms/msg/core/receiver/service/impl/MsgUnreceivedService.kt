@@ -7,6 +7,8 @@ import io.kudos.ms.msg.common.receiver.enums.MsgUnreceivedReasonEnum
 import io.kudos.ms.msg.core.receiver.dao.MsgUnreceivedDao
 import io.kudos.ms.msg.core.receiver.model.po.MsgUnreceived
 import io.kudos.ms.msg.core.receiver.service.iservice.IMsgUnreceivedService
+import io.kudos.ms.user.core.security.UserTenantAccessGuard
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.LocalDateTime
@@ -16,6 +18,7 @@ import java.time.LocalDateTime
  * Undelivered message business service.
  *
  * @author K
+ * @author AI: Claude Code
  * @since 1.0.0
  */
 @Service
@@ -50,12 +53,28 @@ open class MsgUnreceivedService(
         return receiverIds.size
     }
 
-    @Transactional(readOnly = true)
-    override fun findUnresolvedBySend(sendId: String): List<MsgUnreceived> = dao.search(
-        Criteria(MsgUnreceived::sendId eq sendId).addAnd(MsgUnreceived::resolved eq false)
-    )
+    /** Admin callers only see and settle their own tenant's failures; internal work is unrestricted. */
+    @Autowired
+    protected var tenantAccess = UserTenantAccessGuard()
 
-    override fun resolve(id: String): Boolean = dao.updateProperties(
+    private fun assertOwned(row: MsgUnreceived) {
+        val tenantId = tenantAccess.restrictedTenantId() ?: return
+        require(row.tenantId == tenantId) { "Cross-tenant message administration is forbidden" }
+    }
+
+    @Transactional(readOnly = true)
+    override fun findUnresolvedBySend(sendId: String): List<MsgUnreceived> {
+        val criteria = Criteria(MsgUnreceived::sendId eq sendId).addAnd(MsgUnreceived::resolved eq false)
+        tenantAccess.restrictedTenantId()?.let { criteria.addAnd(MsgUnreceived::tenantId eq it) }
+        return dao.search(criteria)
+    }
+
+    override fun resolve(id: String): Boolean {
+        if (tenantAccess.restrictedTenantId() != null) assertOwned(dao.get(id) ?: return false)
+        return markResolved(id)
+    }
+
+    private fun markResolved(id: String): Boolean = dao.updateProperties(
         id,
         mapOf(
             MsgUnreceived::resolved.name to true,
@@ -65,6 +84,7 @@ open class MsgUnreceivedService(
 
     override fun bumpRetry(id: String): Boolean {
         val current = dao.get(id) ?: return false
+        assertOwned(current)
         val now = LocalDateTime.now()
         return dao.updateProperties(
             id,
