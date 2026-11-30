@@ -189,7 +189,9 @@
   组织、上级、账号字典、locale、时区和货币默认值；保存操作要求权限、可信上下文与原因审计。
 - **Provider 管理与 claim mapping**：租户实例支持列表、详情、创建、更新和启停；密钥只接受引用且
   响应不回显。类型化有序路径可映射嵌套 OAuth2/OIDC claims，OIDC subject 固定为协议校验后的 `sub`。
-- **密钥引用治理**：可选 OAuth2 模块对 resolver 做确定性选择，内置 `env:`/`property:` 命名空间
+- **密钥引用治理**：引用必须位于 Provider 所属租户的路径下（`kudos.ms.auth.secret-reference.tenant-templates`，
+  建议用 yml/properties 配置；`env:`/`property:` 仅限平台租户且由平台管理员设置），写入、启用、注册与
+  在线检测都会校验；可选 OAuth2 模块对 resolver 做确定性选择，内置 `env:`/`property:` 命名空间
   白名单、只返回状态的管理员在线检测和本机轮换失效；成功值缓存默认关闭且最多配置一小时。独立
   Vault 模块支持服务端固定 mount/path policy 的 KV v1/v2 读取；AWS 模块支持受命名空间/ARN 策略
   约束的 `AWSCURRENT` 原始字符串或 JSON 字段读取；Google 模块支持项目/secret id 策略约束、

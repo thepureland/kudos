@@ -23,8 +23,8 @@ internal class DynamicClientRegistrationRepositoryTest {
     private val claimMappingService = mock(IIdentityProviderClaimMappingService::class.java)
     private val secretRegistry = ClientSecretResolverRegistry(
         listOf(object : IClientSecretResolver {
-            override fun supports(reference: String) = reference.startsWith("test:")
-            override fun resolve(reference: String) = if (reference == "test:google") "resolved-secret" else null
+            override fun supports(reference: String) = reference.startsWith("vault:")
+            override fun resolve(reference: String) = if (reference.endsWith("/google")) "resolved-secret" else null
         })
     )
     private val repository = DynamicClientRegistrationRepository(
@@ -34,7 +34,7 @@ internal class DynamicClientRegistrationRepositoryTest {
         secretRegistry,
     )
 
-    private fun provider(secretRef: String? = "test:google") = AuthIdentityProvider {
+    private fun provider(secretRef: String? = "vault:oauth/tenant-1/google") = AuthIdentityProvider {
         id = "provider-1"
         tenantId = "tenant-1"
         templateId = "template-google"
@@ -89,7 +89,19 @@ internal class DynamicClientRegistrationRepositoryTest {
 
     @Test
     fun unresolvedSecretReference_disablesRegistration() {
-        val provider = provider("vault:not-installed")
+        val provider = provider("vault:oauth/tenant-1/not-installed")
+        `when`(identityProviderDao.findActiveById("provider-1")).thenReturn(provider)
+        `when`(templateDao.get("template-google")).thenReturn(template())
+        `when`(claimMappingService.getEffective("provider-1", "tenant-1"))
+            .thenReturn(EffectiveIdentityProviderClaimMapping("provider-1", listOf("sub")))
+
+        assertNull(repository.findByRegistrationId("provider-1"))
+    }
+
+    @Test
+    fun aSecretReferenceOutsideTheProvidersTenant_isNeverResolved() {
+        // The stub resolver would hand out this secret if it were asked; the policy must stop it first.
+        val provider = provider("vault:oauth/tenant-2/google")
         `when`(identityProviderDao.findActiveById("provider-1")).thenReturn(provider)
         `when`(templateDao.get("template-google")).thenReturn(template())
         `when`(claimMappingService.getEffective("provider-1", "tenant-1"))

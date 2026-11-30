@@ -13,6 +13,10 @@ import io.kudos.ms.auth.core.provider.management.model.ManagedProviderTemplate
 import io.kudos.ms.auth.core.provider.management.service.iservice.IIdentityProviderManagementService
 import io.kudos.ms.auth.core.provider.model.po.AuthIdentityProvider
 import io.kudos.ms.auth.core.provider.model.po.AuthProviderTemplate
+import io.kudos.ms.auth.core.provider.secret.ClientSecretReferenceProperties
+import io.kudos.ms.auth.core.provider.secret.ClientSecretReferenceTenantPolicy
+import io.kudos.ms.auth.core.platform.authz.init.properties.AuthzProperties
+import org.springframework.beans.factory.annotation.Autowired
 import io.kudos.base.query.Criteria
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Service
@@ -27,6 +31,14 @@ open class IdentityProviderManagementService(
     private val providerDao: AuthIdentityProviderDao,
     private val templateDao: AuthProviderTemplateDao,
 ) : IIdentityProviderManagementService {
+
+    /** Ties secret references to the provider's tenant (H1); the strict defaults apply in pure tests. */
+    @Autowired
+    private var secretReferencePolicy = ClientSecretReferenceTenantPolicy(ClientSecretReferenceProperties(), AuthzProperties())
+
+    private fun assertSecretRefAllowed(tenantId: String, reference: String?, actor: String) {
+        if (!secretReferencePolicy.isAllowedToSet(tenantId, reference, actor)) fail("EXTERNAL_PROVIDER_SECRET_REF_NOT_ALLOWED")
+    }
 
     @Transactional(readOnly = true)
     override fun listTemplates(): List<ManagedProviderTemplate> =
@@ -66,6 +78,7 @@ open class IdentityProviderManagementService(
             jitPolicy = command.jitPolicy,
             linkPolicy = command.linkPolicy,
         )
+        assertSecretRefAllowed(tenantId, validated.clientSecretRef, actor)
         val now = LocalDateTime.now()
         val provider = AuthIdentityProvider {
             this.tenantId = tenantId
@@ -118,6 +131,8 @@ open class IdentityProviderManagementService(
             jitPolicy = command.jitPolicy,
             linkPolicy = command.linkPolicy,
         )
+        // A reference stored before this policy is re-checked too: an update must not carry it forward.
+        assertSecretRefAllowed(provider.tenantId, validated.clientSecretRef, actor)
         provider.displayName = validated.displayName
         provider.issuer = validated.issuer
         provider.clientId = validated.clientId
@@ -142,6 +157,8 @@ open class IdentityProviderManagementService(
                 template, provider.displayName, provider.issuer, provider.clientId, provider.clientSecretRef,
                 parseScopes(provider.scopes), provider.jitPolicy, provider.linkPolicy,
             )
+            // Re-enabling a provider puts its reference back into use, so it takes the same standing as setting it.
+            assertSecretRefAllowed(provider.tenantId, provider.clientSecretRef, actor)
         }
         provider.active = command.active
         provider.updateUserId = actor

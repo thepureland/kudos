@@ -19,8 +19,8 @@ internal class IdentityProviderSecretVerificationServiceTest {
     @Test
     fun verifiesStoredReferenceAndReturnsOnlySafeMetadata() {
         val checkedAt = LocalDateTime.of(2026, 8, 24, 12, 0)
-        `when`(providerDao.get("provider-1")).thenReturn(provider("vault:auth/google"))
-        `when`(registry.verify("vault:auth/google")).thenReturn(
+        `when`(providerDao.get("provider-1")).thenReturn(provider("vault:oauth/tenant-1/google"))
+        `when`(registry.verify("vault:oauth/tenant-1/google")).thenReturn(
             ClientSecretReferenceCheck("vault", ClientSecretResolutionStatus.RESOLVED, checkedAt)
         )
 
@@ -30,20 +30,20 @@ internal class IdentityProviderSecretVerificationServiceTest {
         assertEquals("vault", result.referenceScheme)
         assertEquals(ClientSecretResolutionStatus.RESOLVED, result.status)
         assertEquals(checkedAt, result.checkedAt)
-        verify(registry, never()).invalidate("vault:auth/google")
+        verify(registry, never()).invalidate("vault:oauth/tenant-1/google")
     }
 
     @Test
     fun refreshInvalidatesBeforeLiveVerification() {
-        `when`(providerDao.get("provider-1")).thenReturn(provider("property:kudos.ms.auth.external-secrets.google"))
-        `when`(registry.verify("property:kudos.ms.auth.external-secrets.google")).thenReturn(
-            ClientSecretReferenceCheck("property", ClientSecretResolutionStatus.NOT_FOUND)
+        `when`(providerDao.get("provider-1")).thenReturn(provider("aws-sm:kudos/auth/tenant-1/google"))
+        `when`(registry.verify("aws-sm:kudos/auth/tenant-1/google")).thenReturn(
+            ClientSecretReferenceCheck("aws-sm", ClientSecretResolutionStatus.NOT_FOUND)
         )
 
         val result = service.verify(command().copy(refresh = true))
 
-        verify(registry).invalidate("property:kudos.ms.auth.external-secrets.google")
-        verify(registry).verify("property:kudos.ms.auth.external-secrets.google")
+        verify(registry).invalidate("aws-sm:kudos/auth/tenant-1/google")
+        verify(registry).verify("aws-sm:kudos/auth/tenant-1/google")
         assertEquals(ClientSecretResolutionStatus.NOT_FOUND, result.status)
     }
 
@@ -59,15 +59,26 @@ internal class IdentityProviderSecretVerificationServiceTest {
     }
 
     @Test
+    fun aReferenceOutsideTheProvidersTenantIsNeverProbed() {
+        `when`(providerDao.get("provider-1")).thenReturn(provider("vault:oauth/tenant-2/google"))
+
+        val result = service.verify(command().copy(refresh = true))
+
+        assertEquals(ClientSecretResolutionStatus.POLICY_DENIED, result.status)
+        verify(registry, never()).invalidate("vault:oauth/tenant-2/google")
+        verify(registry, never()).verify("vault:oauth/tenant-2/google")
+    }
+
+    @Test
     fun crossTenantProviderIsRejectedBeforeResolverAccess() {
-        `when`(providerDao.get("provider-1")).thenReturn(provider("vault:auth/google"))
+        `when`(providerDao.get("provider-1")).thenReturn(provider("vault:oauth/tenant-1/google"))
 
         val error = assertFailsWith<IdentityProviderSecretVerificationException> {
             service.verify(command().copy(tenantId = "tenant-2"))
         }
 
         assertEquals("EXTERNAL_PROVIDER_TENANT_MISMATCH", error.errorCode)
-        verify(registry, never()).verify("vault:auth/google")
+        verify(registry, never()).verify("vault:oauth/tenant-1/google")
     }
 
     private fun command() = IdentityProviderSecretVerificationCommand(

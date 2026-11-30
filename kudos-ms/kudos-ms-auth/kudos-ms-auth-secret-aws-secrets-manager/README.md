@@ -8,6 +8,9 @@ aws-sm:kudos/auth/tenant-a/google
 aws-sm:kudos/auth/tenant-a/google#client-secret
 ```
 
+References must also start with the Provider's own tenant path; see "Tenant binding" in
+`kudos-ms-auth-provider-oauth2/README.md`.
+
 Without `#field`, the complete non-blank `SecretString` is returned. With `#field`, the secret must be a
 JSON object and the exact top-level textual field is returned. JSONPath, nested traversal, binary secrets,
 version ids, and request-selected version stages are not supported.

@@ -63,6 +63,27 @@ internal class IdentityProviderAdminControllerTest {
     }
 
     @Test
+    fun aSecretReferenceOutsideTheTenantIsForbidden() {
+        `when`(service.create(any(IdentityProviderCreateCommand::class.java) ?: fallbackCreate()))
+            .thenThrow(io.kudos.ms.auth.core.provider.management.model.IdentityProviderManagementException("EXTERNAL_PROVIDER_SECRET_REF_NOT_ALLOWED"))
+
+        val error = kotlin.test.assertFailsWith<org.springframework.web.server.ResponseStatusException> {
+            controller.create(
+                IdentityProviderAdminCreateRequest(
+                    templateId = "template-1",
+                    code = "google-main",
+                    displayName = "Google",
+                    clientId = "client-id",
+                    clientSecretRef = "vault:oauth/tenant-2/google",
+                    scopes = listOf("openid"),
+                    reason = "Enable workforce login",
+                )
+            )
+        }
+        assertEquals(org.springframework.http.HttpStatus.FORBIDDEN, error.statusCode)
+    }
+
+    @Test
     fun endpointsDeclareConcretePermissions() {
         val type = IdentityProviderAdminController::class.java
         assertEquals("auth:identity-provider:view", permission(type, "listTemplates"))

@@ -6,6 +6,10 @@ import io.kudos.ms.auth.core.provider.dao.AuthProviderTemplateDao
 import io.kudos.ms.auth.core.provider.claim.service.iservice.IIdentityProviderClaimMappingService
 import io.kudos.ms.auth.core.provider.model.po.AuthIdentityProvider
 import io.kudos.ms.auth.core.provider.model.po.AuthProviderTemplate
+import io.kudos.ms.auth.core.provider.secret.ClientSecretReferenceProperties
+import io.kudos.ms.auth.core.provider.secret.ClientSecretReferenceTenantPolicy
+import io.kudos.ms.auth.core.platform.authz.init.properties.AuthzProperties
+import org.springframework.beans.factory.annotation.Autowired
 import io.kudos.ms.auth.provider.oauth2.secret.ClientSecretResolverRegistry
 import io.kudos.ms.auth.provider.oauth2.support.ProviderEndpointValidator.requireSafeHttps
 import org.springframework.security.oauth2.client.registration.ClientRegistration
@@ -25,6 +29,10 @@ open class DynamicClientRegistrationRepository(
 ) : ClientRegistrationRepository, Iterable<ClientRegistration> {
 
     private val log = LogFactory.getLog(this::class)
+
+    /** Refuses a stored reference outside the provider's tenant before anything is resolved (H1). */
+    @Autowired
+    private var secretReferencePolicy = ClientSecretReferenceTenantPolicy(ClientSecretReferenceProperties(), AuthzProperties())
 
     override fun findByRegistrationId(registrationId: String): ClientRegistration? {
         val provider = identityProviderDao.findActiveById(registrationId) ?: return null
@@ -47,6 +55,9 @@ open class DynamicClientRegistrationRepository(
             "Spring OAuth2 engine does not support protocol ${template.protocol}"
         }
         val issuer = provider.issuer ?: template.issuer
+        require(secretReferencePolicy.isAllowed(provider.tenantId, provider.clientSecretRef)) {
+            "client_secret_ref is outside the provider's tenant"
+        }
         val claimMapping = claimMappingService.getEffective(provider.id, provider.tenantId)
         val secret = secretRegistry.resolve(provider.clientSecretRef)
         require(provider.clientSecretRef.isNullOrBlank() || secret != null) {

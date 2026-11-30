@@ -17,7 +17,9 @@ Auth 原子服务的**领域实现层**：在 `auth-common` 契约 + `auth-sql` 
   密码或第三方第一因素成功后只保存主体与 AMR/ACR，再继续验证，不保存第一因素凭证；
 - `provider/`：Provider 模板/租户实例 DAO、无密钥目录、租户实例管理，`INVITE_ONLY` 一次性邀请的
   哈希存储/吊销/原子消费，Provider 一对一的 JIT 用户名/邮箱准入/账号默认值配置，以及类型化
-  claim mapping 的校验与持久化；
+  claim mapping 的校验与持久化；`provider/secret` 的 `ClientSecretReferenceTenantPolicy` 把
+  `clientSecretRef` 绑定到 Provider 所属租户（路径模板见 `kudos.ms.auth.secret-reference.*` 与
+  kudos-ms-auth-provider-oauth2 README 的 "Tenant binding"），启动时 WARN 列出不合规的启用中 Provider；
 - 存在 Kudos Redis 运行时则自动使用 Lua CAS + TTL 的共享事务存储；无 Redis 时回退进程内实现；
 - OAuth2/OIDC 协议适配位于可选的 `kudos-ms-auth-provider-oauth2`，避免核心模块强制引入
   Spring Security OAuth2 Client。

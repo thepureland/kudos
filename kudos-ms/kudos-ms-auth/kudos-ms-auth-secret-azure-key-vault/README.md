@@ -4,9 +4,12 @@ Optional Azure Key Vault resolver for OAuth2/OIDC client secrets. It implements 
 with the `azure-kv:` scheme and uses the official Azure SDK for Java.
 
 ```text
-azure-kv:company-prod/kudos-auth-google
-azure-kv:company-prod/kudos-auth-google#client-secret
+azure-kv:company-prod/kudos-auth-<tenantId>--google
+azure-kv:company-prod/kudos-auth-<tenantId>--google#client-secret
 ```
+
+References must also start with the Provider's own tenant path; see "Tenant binding" in
+`kudos-ms-auth-provider-oauth2/README.md`.
 
 The reference contains a deployment-owned vault alias and a flat Key Vault secret name; it never contains
 a vault URL or version. Without `#field`, the complete non-blank string is returned. With `#field`, the value

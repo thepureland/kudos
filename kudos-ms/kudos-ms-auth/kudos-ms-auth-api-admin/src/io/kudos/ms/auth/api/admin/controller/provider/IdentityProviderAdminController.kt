@@ -157,7 +157,8 @@ open class IdentityProviderAdminController(
     } catch (e: IdentityProviderManagementException) {
         val status = when (e.errorCode) {
             "EXTERNAL_PROVIDER_NOT_AVAILABLE" -> HttpStatus.NOT_FOUND
-            "EXTERNAL_PROVIDER_TENANT_MISMATCH" -> HttpStatus.FORBIDDEN
+            "EXTERNAL_PROVIDER_TENANT_MISMATCH",
+            "EXTERNAL_PROVIDER_SECRET_REF_NOT_ALLOWED" -> HttpStatus.FORBIDDEN
             "EXTERNAL_PROVIDER_CODE_EXISTS",
             "EXTERNAL_PROVIDER_TEMPLATE_NOT_AVAILABLE",
             "EXTERNAL_PROVIDER_LINK_POLICY_NOT_SUPPORTED" -> HttpStatus.CONFLICT

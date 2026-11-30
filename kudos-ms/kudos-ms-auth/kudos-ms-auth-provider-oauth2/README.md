@@ -25,6 +25,31 @@ kudos.ms.auth.external-login.allowed-secret-environment-prefixes=KUDOS_AUTH_
 kudos.ms.auth.external-login.allowed-secret-property-prefixes=kudos.ms.auth.external-secrets.
 ```
 
+### Tenant binding
+
+The prefix lists are deployment-wide, so on their own they would let a tenant's Provider name another
+tenant's secret, aim its issuer at a server it controls, and receive that secret in the token request.
+`ClientSecretReferenceTenantPolicy` (kudos-ms-auth-core) therefore ties every reference to the Provider's
+tenant. It is checked when a reference is saved or a Provider activated (error
+`EXTERNAL_PROVIDER_SECRET_REF_NOT_ALLOWED`, HTTP 403), and again before any registration is built or a
+secret is verified (`POLICY_DENIED`, the resolver is never called):
+
+| Scheme | Reference must start with (after `scheme:`) |
+| --- | --- |
+| `vault` | `oauth/<tenantId>/` |
+| `aws-sm` | `kudos/auth/<tenantId>/` (ARNs are refused for tenant Providers) |
+| `gcp-sm` | `<project>/kudos-auth-<tenantId>--` |
+| `azure-kv` | `<vault>/kudos-auth-<tenantId>--` |
+| `env`, `property` | only Providers of a platform tenant (`kudos.ms.auth.authz.platform-admin-tenant-ids`), set by a platform administrator |
+
+Other schemes are refused unless a template is added under `kudos.ms.auth.secret-reference.tenant-templates`
+(`{tenantId}` and `{segment}` placeholders); `kudos.ms.auth.secret-reference.platform-schemes` lists the
+schemes reserved to platform tenants.
+
+**Upgrade:** existing Providers whose reference does not fit stop signing anyone in. At startup one WARN
+names them (Provider id, tenant and scheme only); move each secret under its tenant's path and update the
+reference.
+
 Resolver selection is deterministic: no match, multiple matches, policy denial, missing values, and backend
 errors produce distinct internal statuses. Runtime registration still fails closed and exposes none of the
 backend detail. Successful value caching is local and disabled by default, so ordinary Vault/KMS or

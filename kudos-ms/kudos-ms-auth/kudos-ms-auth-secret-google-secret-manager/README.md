@@ -4,9 +4,12 @@ Optional Google Secret Manager resolver for OAuth2/OIDC client secrets. It imple
 `IClientSecretResolver` with the `gcp-sm:` scheme and uses the official Google Cloud Java client.
 
 ```text
-gcp-sm:company-prod/kudos-auth-google
-gcp-sm:company-prod/kudos-auth-google#client-secret
+gcp-sm:company-prod/kudos-auth-<tenantId>--google
+gcp-sm:company-prod/kudos-auth-<tenantId>--google#client-secret
 ```
+
+References must also start with the Provider's own tenant path; see "Tenant binding" in
+`kudos-ms-auth-provider-oauth2/README.md`.
 
 The reference contains an allowed project id/number and a flat Secret Manager secret id. It cannot contain
 a version. Without `#field`, the complete non-blank UTF-8 payload is returned. With `#field`, the payload must

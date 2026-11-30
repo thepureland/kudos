@@ -11,6 +11,9 @@ vault:oauth/tenant-a/google#client-secret
 vault:oauth/tenant-a/line
 ```
 
+References must also start with the Provider's own tenant path; see "Tenant binding" in
+`kudos-ms-auth-provider-oauth2/README.md`.
+
 The part after `vault:` is a relative KV path. `#field` is optional and defaults to `client-secret`.
 References cannot select a mount or KV version and do not accept absolute paths, `.`/`..`, backslashes,
 query strings, percent encoding, or whitespace.
