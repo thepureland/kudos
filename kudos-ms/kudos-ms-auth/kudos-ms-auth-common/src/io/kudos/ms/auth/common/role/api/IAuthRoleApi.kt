@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestParam
  *
  * @author K
  * @author AI: Cursor
+ * @author AI: Claude Code
  * @since 1.0.0
  */
 interface IAuthRoleApi {
@@ -60,7 +61,9 @@ interface IAuthRoleApi {
      *
      * @param roleId Role id.
      * @return List of UserAccountCacheEntry; empty list if the role does not exist or has no users.
+     *   Credential fields (loginPassword, securityPassword, authenticationKey, sessionKey) are always null.
      * @author K
+     * @author AI: Claude Code
      * @since 1.0.0
      */
     @GetExchange("/api/internal/auth/role/getRoleUsers")

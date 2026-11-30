@@ -38,6 +38,7 @@ import io.kudos.ms.auth.core.role.service.iservice.IAuthRoleService
 import io.kudos.ms.auth.core.role.service.iservice.IAuthRoleUserService
 import io.kudos.ms.sys.common.resource.vo.SysResourceCacheEntry
 import io.kudos.ms.sys.core.resource.cache.SysResourceHashCache
+import io.kudos.ms.user.common.account.support.eraseCredentials
 import io.kudos.ms.user.common.account.vo.UserAccountCacheEntry
 import io.kudos.ms.user.core.account.cache.UserAccountHashCache
 import jakarta.annotation.Resource
@@ -62,6 +63,7 @@ import kotlin.reflect.KClass
  * @author AI: Codex
  * @author AI: Cursor
  * @author AI: Claude
+ * @author AI: Claude Code
  * @since 1.0.0
  */
 @Service
@@ -199,7 +201,9 @@ open class AuthRoleService(
         val userIds = getRoleUserIds(roleId)
         if (userIds.isEmpty()) return emptyList()
         val usersMap = userAccountHashCache.getUsersByIds(userIds)
-        return userIds.mapNotNull { usersMap[it] }
+        // The result crosses the internal RPC boundary (see IAuthRoleService.getRoleUsers), so members
+        // leave without password hashes, TOTP seed or session key; copies keep the shared cache intact.
+        return userIds.mapNotNull { usersMap[it]?.eraseCredentials() }
     }
 
     @Transactional(readOnly = true)

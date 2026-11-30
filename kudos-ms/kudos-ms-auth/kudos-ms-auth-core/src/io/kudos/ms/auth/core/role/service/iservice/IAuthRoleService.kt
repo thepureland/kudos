@@ -50,7 +50,9 @@ interface IAuthRoleService : IBaseCrudService<String, AuthRole> {
      * Get the list of all users who hold the given role
      *
      * @param roleId Role ID
-     * @return List<UserAccountCacheEntry> List of users; returns empty list if role does not exist or has no users
+     * @return List<UserAccountCacheEntry> List of users; returns empty list if role does not exist or has no users.
+     *   Credential fields (login/security password hashes, authentication key, session key) are
+     *   always null: the result is served over the internal RPC boundary.
      */
     fun getRoleUsers(roleId: String): List<UserAccountCacheEntry>
 
