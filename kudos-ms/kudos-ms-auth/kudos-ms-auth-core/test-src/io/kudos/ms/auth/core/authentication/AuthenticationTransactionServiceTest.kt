@@ -458,6 +458,127 @@ internal class AuthenticationTransactionServiceTest {
     }
 
     @Test
+    fun stepUpWhoseFirstFactorFallsShortContinuesWithAnEnrolledSecondFactor() {
+        // H2: an account that cannot reach MFA with its first factor alone must still be able to step up.
+        val enforcer = mock(AuthenticationMfaPolicyEnforcer::class.java)
+        `when`(enforcer.enforce(AuthenticationTransactionPurposeEnum.LOGIN, "t-1", "u-1", "urn:test:acr"))
+            .thenReturn(MfaPolicyEnforcementResult(MfaPolicyEnforcementOutcomeEnum.REQUIRE_SECOND_FACTOR))
+        val secondFactor = mock(FederatedSecondFactorVerifier::class.java)
+        `when`(secondFactor.availableActions("u-1", "t-1")).thenReturn(setOf(AuthenticationActionEnum.VERIFY_TOTP))
+        val totp = AuthenticationActionRequest(code = "123456", loginIp = 0x7F000001L)
+        `when`(secondFactor.verify("u-1", "t-1", "alice", AuthenticationActionEnum.VERIFY_TOTP, totp))
+            .thenReturn(SecondFactorVerificationResult(success = true, method = "totp"))
+        val isolated = AuthenticationTransactionService(
+            InMemoryAuthenticationTransactionStore(),
+            AuthenticationMethodRegistry(listOf(provider)),
+            DefaultAuthenticationAssurancePolicy(),
+            enforcer,
+            secondFactor,
+        )
+        val created = isolated.createStepUp(
+            AuthenticationStepUpCreateCommand(
+                userId = "u-1",
+                tenantId = "t-1",
+                username = "alice",
+                sourceSessionId = "session-1",
+                requiredAcr = DefaultAuthenticationAssurancePolicy.ACR_MFA,
+                requestedMethod = "test",
+            )
+        )
+
+        val challenged = isolated.act(
+            created.id,
+            AuthenticationActionEnum.VERIFY_PASSWORD,
+            AuthenticationActionRequest(username = "alice", plainPassword = "correct"),
+        )
+        assertEquals(AuthenticationTransactionStatusEnum.CHALLENGE_REQUIRED, challenged.status)
+        assertEquals(setOf(AuthenticationActionEnum.VERIFY_TOTP), challenged.nextActions)
+        assertNull(challenged.context)
+
+        val completed = isolated.act(challenged.id, AuthenticationActionEnum.VERIFY_TOTP, totp)
+        assertEquals(AuthenticationTransactionStatusEnum.COMPLETED, completed.status)
+        assertEquals(DefaultAuthenticationAssurancePolicy.ACR_MFA, completed.acr)
+        assertEquals(AuthenticationTransactionPurposeEnum.STEP_UP, completed.purpose)
+    }
+
+    /** A passkey sign-in without user verification, as the WebAuthn provider reports it. */
+    private val passkeyWithoutUv = object : IAuthenticationMethodProvider {
+        override fun method() = "passkey-test"
+        override fun begin(transaction: AuthenticationTransaction, request: AuthenticationTransactionCreateRequest) =
+            AuthenticationChallenge(AuthenticationTransactionStatusEnum.CHALLENGE_REQUIRED, AuthenticationActionEnum.VERIFY_PASSKEY)
+        override fun verify(
+            transaction: AuthenticationTransaction,
+            action: AuthenticationActionEnum,
+            request: AuthenticationActionRequest,
+        ) = AuthenticationMethodResult(
+            outcome = AuthenticationMethodOutcomeEnum.SUCCESS,
+            userId = "u-1",
+            tenantId = transaction.tenantId,
+            username = "alice",
+            amr = setOf("hwk"),
+            acr = DefaultAuthenticationAssurancePolicy.ACR_WEBAUTHN,
+        )
+    }
+
+    private fun stepUpService(requiredAcr: String, firstFactor: IAuthenticationMethodProvider): Pair<AuthenticationTransactionService, AuthenticationTransaction> {
+        val enforcer = mock(AuthenticationMfaPolicyEnforcer::class.java)
+        val passkey = mock(IAuthenticationSecondFactorProvider::class.java)
+        `when`(passkey.action()).thenReturn(AuthenticationActionEnum.VERIFY_PASSKEY)
+        `when`(passkey.policyMethod()).thenReturn(MfaMethodEnum.WEBAUTHN)
+        `when`(passkey.isAvailable("u-1", "t-1")).thenReturn(true)
+        listOf("urn:test:acr", DefaultAuthenticationAssurancePolicy.ACR_WEBAUTHN).forEach { acr ->
+            `when`(enforcer.enforce(AuthenticationTransactionPurposeEnum.LOGIN, "t-1", "u-1", acr)).thenReturn(
+                MfaPolicyEnforcementResult(
+                    MfaPolicyEnforcementOutcomeEnum.REQUIRE_SECOND_FACTOR,
+                    MfaPolicyDecision(
+                        policy = EffectiveTenantMfaPolicy(tenantId = "t-1", allowedMethods = setOf(MfaMethodEnum.WEBAUTHN)),
+                        required = true,
+                        enrolled = true,
+                        enrollmentRequired = false,
+                        gracePeriodActive = false,
+                        graceExpiresAt = null,
+                    ),
+                ),
+            )
+        }
+        val service = AuthenticationTransactionService(
+            store = InMemoryAuthenticationTransactionStore(),
+            methodRegistry = AuthenticationMethodRegistry(listOf(provider, passkeyWithoutUv)),
+            assurancePolicy = DefaultAuthenticationAssurancePolicy(),
+            mfaPolicyEnforcer = enforcer,
+            secondFactorRegistry = AuthenticationSecondFactorRegistry(listOf(passkey)),
+        )
+        val created = service.createStepUp(
+            AuthenticationStepUpCreateCommand(
+                userId = "u-1", tenantId = "t-1", username = "alice", sourceSessionId = "session-1",
+                requiredAcr = requiredAcr, requestedMethod = firstFactor.method(),
+            )
+        )
+        return service to created
+    }
+
+    @Test
+    fun aPasskeyFirstFactorIsNeverFollowedByAPasskeyInAStepUp() {
+        // One passkey used twice is one factor; it must not add up to MFA.
+        val (service, created) = stepUpService(DefaultAuthenticationAssurancePolicy.ACR_MFA, passkeyWithoutUv)
+        val result = service.act(created.id, AuthenticationActionEnum.VERIFY_PASSKEY, AuthenticationActionRequest())
+        assertEquals(AuthenticationTransactionStatusEnum.FAILED, result.status)
+        assertEquals("REQUIRED_ACR_NOT_SATISFIED", result.errorCode)
+    }
+
+    @Test
+    fun aStepUpAskingForMoreThanMfaIsNotOfferedASecondFactor() {
+        val (service, created) = stepUpService(DefaultAuthenticationAssurancePolicy.ACR_PHISHING_RESISTANT, provider)
+        val result = service.act(
+            created.id,
+            AuthenticationActionEnum.VERIFY_PASSWORD,
+            AuthenticationActionRequest(username = "alice", plainPassword = "correct"),
+        )
+        assertEquals(AuthenticationTransactionStatusEnum.FAILED, result.status)
+        assertEquals("REQUIRED_ACR_NOT_SATISFIED", result.errorCode)
+    }
+
+    @Test
     fun externalProviderCanContinueWithTransactionBoundPluggableSecondFactor() {
         val enforcer = mock(AuthenticationMfaPolicyEnforcer::class.java)
         `when`(enforcer.enforce(AuthenticationTransactionPurposeEnum.LOGIN, "t-1", "u-1", DefaultAuthenticationAssurancePolicy.ACR_MFA))

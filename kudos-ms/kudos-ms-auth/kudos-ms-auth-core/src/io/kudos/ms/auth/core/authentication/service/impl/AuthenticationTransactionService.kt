@@ -267,6 +267,18 @@ open class AuthenticationTransactionService(
         check(current.tenantId == tenantId) { "External identity tenant does not match transaction" }
         val now = Instant.now()
         val amr = setOf(METHOD_FEDERATED, providerCode.trim().lowercase())
+        // A step-up must be completed by the account that asked for it, before any second factor is offered.
+        if (current.purpose == AuthenticationTransactionPurposeEnum.STEP_UP && current.initiatorUserId != userId) {
+            return save(
+                current,
+                current.copy(
+                    status = AuthenticationTransactionStatusEnum.FAILED,
+                    nextActions = emptySet(),
+                    updatedAt = now,
+                    errorCode = "STEP_UP_SUBJECT_MISMATCH",
+                )
+            )
+        }
         val enforcement = mfaPolicyEnforcer?.enforce(
             AuthenticationTransactionPurposeEnum.LOGIN,
             tenantId,
@@ -315,6 +327,21 @@ open class AuthenticationTransactionService(
                     nextActions = emptySet(),
                     updatedAt = now,
                     errorCode = errorCode,
+                )
+            )
+        }
+        // A federated step-up proves only the federated level; it completes only if that is what was asked for
+        // (a second factor was offered above when one is enrolled).
+        if (current.purpose == AuthenticationTransactionPurposeEnum.STEP_UP &&
+            current.requiredAcr.let { it == null || !assurancePolicy.isSatisfied(ACR_FEDERATED, it) }
+        ) {
+            return save(
+                current,
+                current.copy(
+                    status = AuthenticationTransactionStatusEnum.FAILED,
+                    nextActions = emptySet(),
+                    updatedAt = now,
+                    errorCode = "REQUIRED_ACR_NOT_SATISFIED",
                 )
             )
         }
@@ -460,11 +487,13 @@ open class AuthenticationTransactionService(
                         errorCode = "STEP_UP_SUBJECT_MISMATCH",
                     )
 
-                    insufficientAssurance -> transaction.copy(
-                        status = AuthenticationTransactionStatusEnum.FAILED,
-                        nextActions = emptySet(),
-                        errorCode = "REQUIRED_ACR_NOT_SATISFIED",
-                    )
+                    insufficientAssurance ->
+                        stepUpSecondFactor(transaction, userId, tenantId, result.username, result.amr, acr)
+                            ?: transaction.copy(
+                                status = AuthenticationTransactionStatusEnum.FAILED,
+                                nextActions = emptySet(),
+                                errorCode = "REQUIRED_ACR_NOT_SATISFIED",
+                            )
 
                     else -> transaction.copy(
                         tenantId = tenantId,
@@ -520,7 +549,7 @@ open class AuthenticationTransactionService(
         transaction: AuthenticationTransaction,
         action: AuthenticationActionEnum,
     ): Boolean = transaction.status == AuthenticationTransactionStatusEnum.CHALLENGE_REQUIRED &&
-        transaction.purpose == AuthenticationTransactionPurposeEnum.LOGIN &&
+        transaction.purpose in SECOND_FACTOR_PURPOSES &&
         federatedSecondFactorVerifier != null && transaction.userId != null &&
         transaction.acr != null && transaction.context == null &&
         action in LOCAL_SECOND_FACTOR_ACTIONS
@@ -528,7 +557,7 @@ open class AuthenticationTransactionService(
     private fun isPendingPluggableSecondFactor(
         transaction: AuthenticationTransaction,
         action: AuthenticationActionEnum,
-    ): Boolean = transaction.purpose == AuthenticationTransactionPurposeEnum.LOGIN &&
+    ): Boolean = transaction.purpose in SECOND_FACTOR_PURPOSES &&
         transaction.status == AuthenticationTransactionStatusEnum.CHALLENGE_REQUIRED &&
         transaction.userId != null && transaction.tenantId != null && transaction.acr != null &&
         transaction.context == null && secondFactorRegistry.supports(action)
@@ -575,6 +604,15 @@ open class AuthenticationTransactionService(
         val now = Instant.now()
         val amr = transaction.amr + requireNotNull(result.method)
         val acr = result.acr ?: DefaultAuthenticationAssurancePolicy.ACR_MFA
+        if (transaction.purpose == AuthenticationTransactionPurposeEnum.STEP_UP &&
+            transaction.requiredAcr.let { it == null || !assurancePolicy.isSatisfied(acr, it) }
+        ) {
+            return transaction.copy(
+                status = AuthenticationTransactionStatusEnum.FAILED,
+                nextActions = emptySet(),
+                errorCode = "REQUIRED_ACR_NOT_SATISFIED",
+            )
+        }
         val userId = requireNotNull(transaction.userId)
         val tenantId = requireNotNull(transaction.tenantId)
         return transaction.copy(
@@ -695,6 +733,47 @@ open class AuthenticationTransactionService(
 
     private fun externalMethod(providerId: String): String = "$METHOD_EXTERNAL_PREFIX${providerId.trim()}"
 
+    /**
+     * A step-up whose first factor falls short of the required assurance continues with an enrolled second
+     * factor exactly when a login would ask for one, so an account that signs in only through a federated
+     * provider can still reach MFA (H2). Null when no second factor can be offered.
+     */
+    private fun stepUpSecondFactor(
+        transaction: AuthenticationTransaction,
+        userId: String,
+        tenantId: String,
+        username: String?,
+        amr: Set<String>,
+        acr: String,
+    ): AuthenticationTransaction? {
+        // A second factor yields at most MFA, so it cannot help a step-up that asks for more.
+        val requiredAcr = transaction.requiredAcr ?: return null
+        if (!assurancePolicy.isSatisfied(DefaultAuthenticationAssurancePolicy.ACR_MFA, requiredAcr)) return null
+        val enforcement = mfaPolicyEnforcer?.enforce(AuthenticationTransactionPurposeEnum.LOGIN, tenantId, userId, acr)
+            ?: return null
+        if (enforcement.outcome != MfaPolicyEnforcementOutcomeEnum.REQUIRE_SECOND_FACTOR) return null
+        val actions = availableFederatedSecondFactors(
+            userId, tenantId, enforcement.decision?.policy?.allowedMethods ?: setOf(MfaMethodEnum.TOTP),
+        )
+            // The same passkey twice is one factor: a passkey first factor is never followed by a passkey.
+            .filterNot { acr == DefaultAuthenticationAssurancePolicy.ACR_WEBAUTHN && it == AuthenticationActionEnum.VERIFY_PASSKEY }
+            // Recovery codes only where the tenant allows them, as on the password path.
+            .filterNot { it == AuthenticationActionEnum.VERIFY_RECOVERY_CODE && enforcement.decision?.policy?.recoveryCodesEnabled == false }
+            .toSet()
+            .ifEmpty { return null }
+        return transaction.copy(
+            tenantId = tenantId,
+            userId = userId,
+            username = username ?: transaction.username,
+            status = AuthenticationTransactionStatusEnum.CHALLENGE_REQUIRED,
+            nextActions = actions,
+            amr = amr,
+            acr = acr,
+            context = null,
+            errorCode = "MFA_REQUIRED",
+        )
+    }
+
     private fun availableFederatedSecondFactors(
         userId: String,
         tenantId: String,
@@ -710,6 +789,10 @@ open class AuthenticationTransactionService(
         private const val METHOD_EXTERNAL_PREFIX = "external:"
         private const val METHOD_FEDERATED = "federated"
         private const val ACR_FEDERATED = "urn:kudos:acr:federated"
+        private val SECOND_FACTOR_PURPOSES = setOf(
+            AuthenticationTransactionPurposeEnum.LOGIN,
+            AuthenticationTransactionPurposeEnum.STEP_UP,
+        )
         private val LOCAL_SECOND_FACTOR_ACTIONS = setOf(
             AuthenticationActionEnum.VERIFY_TOTP,
             AuthenticationActionEnum.VERIFY_RECOVERY_CODE,

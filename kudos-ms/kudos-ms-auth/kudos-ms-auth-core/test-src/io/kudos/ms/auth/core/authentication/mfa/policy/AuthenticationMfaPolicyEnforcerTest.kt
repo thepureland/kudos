@@ -117,6 +117,66 @@ internal class AuthenticationMfaPolicyEnforcerTest {
         verify(policies, never()).evaluate("t-1", "u-1")
     }
 
+    @Test
+    fun anOptionalPolicyStillAsksForAFactorTheAccountEnrolled() {
+        // H2: federated and email-OTP logins used to walk past a self-enrolled TOTP under OPTIONAL.
+        `when`(policies.evaluate("t-1", "u-1")).thenReturn(optionalDecision(enrolled = true))
+        listOf(
+            DefaultAuthenticationAssurancePolicy.ACR_FEDERATED,
+            "urn:kudos:acr:email-otp",
+            DefaultAuthenticationAssurancePolicy.ACR_PASSWORD,
+        ).forEach { acr ->
+            assertEquals(
+                MfaPolicyEnforcementOutcomeEnum.REQUIRE_SECOND_FACTOR,
+                enforcer.enforce(AuthenticationTransactionPurposeEnum.LOGIN, "t-1", "u-1", acr).outcome,
+                acr,
+            )
+        }
+        assertEquals(
+            MfaPolicyEnforcementOutcomeEnum.ALLOW,
+            enforcer.enforce(AuthenticationTransactionPurposeEnum.LOGIN, "t-1", "u-1", DefaultAuthenticationAssurancePolicy.ACR_MFA).outcome,
+        )
+    }
+
+    @Test
+    fun underAnOptionalPolicyAPasskeyLoginStandsOnItsOwn() {
+        `when`(policies.evaluate("t-1", "u-1")).thenReturn(optionalDecision(enrolled = true))
+        assertEquals(
+            MfaPolicyEnforcementOutcomeEnum.ALLOW,
+            enforcer.enforce(
+                AuthenticationTransactionPurposeEnum.LOGIN, "t-1", "u-1", DefaultAuthenticationAssurancePolicy.ACR_WEBAUTHN,
+            ).outcome,
+        )
+        // A required policy keeps asking for the stronger proof, as before.
+        `when`(policies.evaluate("t-1", "u-1")).thenReturn(decision(enrolled = true, grace = false))
+        assertEquals(
+            MfaPolicyEnforcementOutcomeEnum.REQUIRE_SECOND_FACTOR,
+            enforcer.enforce(
+                AuthenticationTransactionPurposeEnum.LOGIN, "t-1", "u-1", DefaultAuthenticationAssurancePolicy.ACR_WEBAUTHN,
+            ).outcome,
+        )
+    }
+
+    @Test
+    fun anOptionalPolicyLetsAnAccountWithoutFactorsIn() {
+        `when`(policies.evaluate("t-1", "u-1")).thenReturn(optionalDecision(enrolled = false))
+        assertEquals(
+            MfaPolicyEnforcementOutcomeEnum.ALLOW,
+            enforcer.enforce(
+                AuthenticationTransactionPurposeEnum.LOGIN, "t-1", "u-1", DefaultAuthenticationAssurancePolicy.ACR_FEDERATED,
+            ).outcome,
+        )
+    }
+
+    private fun optionalDecision(enrolled: Boolean) = MfaPolicyDecision(
+        policy = EffectiveTenantMfaPolicy(tenantId = "t-1", mode = MfaRequirementModeEnum.OPTIONAL, configured = true),
+        required = false,
+        enrolled = enrolled,
+        enrollmentRequired = false,
+        gracePeriodActive = false,
+        graceExpiresAt = null,
+    )
+
     private fun decision(enrolled: Boolean, grace: Boolean): MfaPolicyDecision {
         val policy = EffectiveTenantMfaPolicy(
             tenantId = "t-1",

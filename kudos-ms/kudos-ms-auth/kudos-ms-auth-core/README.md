@@ -721,6 +721,20 @@ AES-GCM 密文并绑定用户、租户、TTL、失败次数和乐观版本；Red
 随后由 `AUTHENTICATOR_CHANGED` 事件统一撤销旧 Session/Refresh Token。已有 TOTP 不允许通过注册接口
 静默覆盖，轮换必须先走明确撤销/恢复策略。
 
+**已注册因素一律要求（H2）**：`AuthenticationMfaPolicyEnforcer` 在判断租户策略之前先看账号是否已注册第二因素；
+已注册时，第三方登录、邮件 OTP、只有 Passkey 的密码登录都会被要求第二因素，即使租户策略为 OPTIONAL。例外：
+OPTIONAL 下的 Passkey 登录（无 UV，ACR `webauthn`）本身就是已注册因素，直接放行；REQUIRED 不变。
+Step-up 的第一因素强度不足、且要求的 ACR 不高于 `mfa` 时，会像登录一样接续已注册的第二因素（Passkey 第一因素不会再
+接 Passkey，租户关闭恢复码时不提供恢复码）。已注册因素后，TOTP、Passkey、恢复码的自助管理端点要求 `mfa` 会话。
+
+升级注意：
+- 原本在 OPTIONAL 租户自行注册了 TOTP/Passkey 的账号，第三方登录与邮件 OTP 登录会开始要求第二因素；切换组织
+  上下文（同样经过 enforcer）的旧密码/第三方会话会被要求 step-up。
+- 新增第二个因素、查看/撤销 Passkey、重产恢复码都要先 step-up 到 `mfa`。
+- 第三方 step-up 目前不可用（外部方法不在 step-up 方法注册表中），只靠第三方或邮件 OTP 登录的账号过了
+  re-auth 时限后只能重新登录（登录会要求第二因素并得到 `mfa` 会话）；只有无 UV Passkey 且无密码的账号在
+  OPTIONAL 下无法达到 `mfa`，需管理员协助。
+
 租户 REQUIRED/CONDITIONAL MFA 策略默认要求允许方法包含 TOTP。完整部署 WebAuthn provider 和公开
 自助注册入口后，可显式设置 `kudos.ms.auth.mfa.policy.allow-webauthn-only=true`，使 WebAuthn 成为
 强制策略唯一可部署方法；默认 `false`，防止只部署 core 或部分公开节点时保存无法满足的策略。

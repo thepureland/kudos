@@ -48,13 +48,19 @@ open class AuthenticationMfaPolicyEnforcer(
             return MfaPolicyEnforcementResult(MfaPolicyEnforcementOutcomeEnum.ALLOW)
         }
         val decision = policyService.evaluate(tenantId, userId)
-        if (!decision.required || assurancePolicy.isSatisfied(achievedAcr, DefaultAuthenticationAssurancePolicy.ACR_MFA)) {
+        if (assurancePolicy.isSatisfied(achievedAcr, DefaultAuthenticationAssurancePolicy.ACR_MFA)) {
             return MfaPolicyEnforcementResult(MfaPolicyEnforcementOutcomeEnum.ALLOW, decision)
         }
-        // Checked before either pass: an account that holds a factor is asked for it, whatever an administrator
-        // granted. An exemption lifts "you must enrol first", never "prove it is you".
-        if (decision.enrolled) {
+        // Checked before the policy and either pass: an account that holds a factor is asked for it, whatever the
+        // tenant made optional or an administrator granted. Otherwise a federated or email-OTP login would walk
+        // past a TOTP the user enrolled themselves (H2). An exemption lifts "you must enrol first", never
+        // "prove it is you". A passkey login is itself the use of an enrolled factor, so under an optional
+        // policy it stands on its own; a required policy still asks for the stronger proof as before.
+        if (decision.enrolled && (decision.required || !isPasskeyLogin(achievedAcr))) {
             return MfaPolicyEnforcementResult(MfaPolicyEnforcementOutcomeEnum.REQUIRE_SECOND_FACTOR, decision)
+        }
+        if (!decision.required) {
+            return MfaPolicyEnforcementResult(MfaPolicyEnforcementOutcomeEnum.ALLOW, decision)
         }
         if (decision.gracePeriodActive) {
             return MfaPolicyEnforcementResult(MfaPolicyEnforcementOutcomeEnum.ALLOW_ENROLLMENT_REQUIRED, decision)
@@ -68,6 +74,8 @@ open class AuthenticationMfaPolicyEnforcer(
             exemptionExpiresAt,
         )
     }
+
+    private fun isPasskeyLogin(acr: String): Boolean = acr == DefaultAuthenticationAssurancePolicy.ACR_WEBAUTHN
 
     open fun recoveryCodesEnabled(tenantId: String): Boolean =
         policyService.getEffective(tenantId).recoveryCodesEnabled

@@ -81,7 +81,28 @@ internal class TotpEnrollmentPublicControllerTest {
         assertEquals(AuthenticationAssuranceReasonEnum.AUTHENTICATION_REQUIRED, error.reason)
     }
 
-    private fun request(authTime: Instant = now) = MockHttpServletRequest().apply {
+    @Test
+    fun onceAFactorIsEnrolledChangingFactorsTakesAnMfaSession() {
+        // H2: a password, federated or email-OTP session alone must not remove the account's second factor.
+        val enrollment = mock(io.kudos.ms.auth.core.authentication.mfa.policy.service.iservice.IMfaEnrollmentQuery::class.java)
+        `when`(enrollment.enrolledMethods("u-1", "t-1"))
+            .thenReturn(setOf(io.kudos.ms.auth.common.authentication.mfa.policy.enums.MfaMethodEnum.TOTP))
+        val field = TotpEnrollmentPublicController::class.java.getDeclaredField("mfaEnrollmentQuery")
+        field.isAccessible = true
+        field.set(controller, enrollment)
+
+        val error = assertFailsWith<AuthenticationAssuranceRequiredException> { controller.disable(request()) }
+        assertEquals(AuthenticationAssuranceReasonEnum.INSUFFICIENT_ACR, error.reason)
+        assertEquals(DefaultAuthenticationAssurancePolicy.ACR_MFA, error.requiredAcr)
+
+        `when`(service.disable("u-1", "t-1")).thenReturn(true)
+        assertEquals(true, controller.disable(request(acr = DefaultAuthenticationAssurancePolicy.ACR_MFA)))
+    }
+
+    private fun request(
+        authTime: Instant = now,
+        acr: String = DefaultAuthenticationAssurancePolicy.ACR_PASSWORD,
+    ) = MockHttpServletRequest().apply {
         getSession(true)!!.setAttribute(
             KudosContext.SESSION_KEY_USER,
             SessionUserPrincipal("u-1", "t-1", "alice"),
@@ -95,7 +116,7 @@ internal class TotpEnrollmentPublicControllerTest {
                 username = "alice",
                 authTime = authTime,
                 amr = setOf("password"),
-                acr = DefaultAuthenticationAssurancePolicy.ACR_PASSWORD,
+                acr = acr,
                 createdAt = now.minusSeconds(60),
                 lastSeenAt = now,
                 idleExpiresAt = now.plusSeconds(600),

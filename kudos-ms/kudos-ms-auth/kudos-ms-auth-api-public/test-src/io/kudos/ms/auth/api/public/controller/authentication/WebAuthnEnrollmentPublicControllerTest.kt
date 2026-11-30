@@ -130,6 +130,23 @@ internal class WebAuthnEnrollmentPublicControllerTest {
         verifyNoInteractions(credentials)
     }
 
+    @Test
+    fun onceAFactorIsEnrolledAddingAPasskeyTakesAnMfaSession() {
+        // H2: a session without a second factor must not change the account's factors.
+        val enrollment = org.mockito.Mockito.mock(io.kudos.ms.auth.core.authentication.mfa.policy.service.iservice.IMfaEnrollmentQuery::class.java)
+        org.mockito.Mockito.`when`(enrollment.enrolledMethods("u-1", "t-1"))
+            .thenReturn(setOf(io.kudos.ms.auth.common.authentication.mfa.policy.enums.MfaMethodEnum.TOTP))
+        val field = WebAuthnEnrollmentPublicController::class.java.getDeclaredField("mfaEnrollmentQuery")
+        field.isAccessible = true
+        field.set(controller, enrollment)
+
+        val error = kotlin.test.assertFailsWith<io.kudos.ms.auth.core.authentication.assurance.AuthenticationAssuranceRequiredException> {
+            controller.begin(request())
+        }
+        kotlin.test.assertEquals(io.kudos.ms.auth.core.authentication.assurance.AuthenticationAssuranceReasonEnum.INSUFFICIENT_ACR, error.reason)
+        kotlin.test.assertEquals(io.kudos.ms.auth.core.authentication.assurance.DefaultAuthenticationAssurancePolicy.ACR_MFA, error.requiredAcr)
+    }
+
     private fun request(authTime: Instant = now) = MockHttpServletRequest().apply {
         getSession(true)!!.setAttribute(
             KudosContext.SESSION_KEY_USER,
